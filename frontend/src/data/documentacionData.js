@@ -240,6 +240,7 @@ export const manualUsuarioCapitulos = [
             items: [
               "Defina <b>Fecha inicio / fin</b> o use <badge>Año Actual (Ene - Dic)</badge>.",
               "Filtre <b>Empresa / Régimen</b>: Todas, 10243 Contributivo o 10244 Subsidiado.",
+              "Opcional: <b>Agrupador Principal</b> (<code>agrupappal</code>) y búsqueda por <b>Código Servicio (codserv)</b> — parcial, al pulsar <badge>Filtrar</badge> o <kbd>Enter</kbd>.",
               "<b>Agrupador</b> (desde <code>hiloc.locnom</code> vía CIE-10) <b>o</b> <b>CIE-10 (dx1)</b> — exclusión mutua.",
               "Pulse <badge>Filtrar</badge> para ejecutar; actualiza consolidado y detalle a la vez.",
             ],
@@ -267,7 +268,7 @@ export const manualUsuarioCapitulos = [
         titulo: "Recharts mensual y ranking",
         bloques: [
           bloque("parrafo", {
-            html: "Barras de <b>Pacientes Atendidos</b> y área de <b>Valor Total PGP ($)</b> por mes. Ranking horizontal de consumo por <b>Agrupador</b> (suma de <code>tmpbi1.total</code>).",
+            html: "Barras de <b>Pacientes Atendidos</b> y área de <b>Valor Total PGP ($)</b> por mes. Ranking de consumo por <b>Agrupador Principal (<code>agrupappal</code>)</b> — suma de <code>tmpbi1.total</code>, ordenado de mayor a menor.",
           }),
         ],
         destino: "PACIENTES_PGP_GRAFICAS",
@@ -508,7 +509,7 @@ export const documentacionTecnicaCapitulos = [
             ruta: "/api/notas-tecnicas/{id_nota}/pgp-resumen-mensual",
             auth: true,
             query:
-              "fecha_inicio, fecha_fin, codempresa, agrupador, dx1 → data, por_agrupador, agrupadores, pacientes_unicos_rango",
+              "fecha_inicio, fecha_fin, codempresa, agrupappal, codserv, agrupador, dx1 → data, ranking_agrupappal, agrupadores, pacientes_unicos_rango",
           }),
           bloque("endpoint", {
             metodo: "GET",

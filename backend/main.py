@@ -780,6 +780,48 @@ def obtener_mapa_cie10(cur) -> dict:
     return _CIE10_CACHE
 
 
+def obtener_agrupappales_con_datos_pgp(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str = "ALL",
+    agrupador: str = "ALL",
+    dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
+) -> list[str]:
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
+        aplicar_filtro_agrupappal=False,
+    )
+    if vacio:
+        return []
+
+    _configurar_cursor_pgp(cur)
+    cur.execute(
+        f"""
+        SELECT TRIM(t.agrupappal) AS val
+        FROM tmpbi1 t
+        WHERE {where_sql}
+          AND t.agrupappal IS NOT NULL
+          AND TRIM(t.agrupappal) IS NOT NULL
+        GROUP BY TRIM(t.agrupappal)
+        HAVING COUNT(*) > 0
+        ORDER BY TRIM(t.agrupappal) ASC
+        """,
+        params,
+    )
+    return [row[0] for row in cur.fetchall() if row and row[0]]
+
+
 def _pgp_cache_key(
     id_nota: int,
     f_ini: str,
@@ -787,11 +829,14 @@ def _pgp_cache_key(
     codempresa: str,
     agrupador: str,
     dx1: str,
+    agrupappal: str,
+    codserv: str,
     tipo: str,
 ) -> str:
     return (
         f"{tipo}|{id_nota}|{f_ini}|{f_fin}|{codempresa}|{agrupador}|"
-        f"{(dx1 or '').strip().upper()}"
+        f"{(dx1 or '').strip().upper()}|{(agrupappal or 'ALL').strip().upper()}|"
+        f"{(codserv or '').strip().upper()}"
     )
 
 
@@ -881,7 +926,12 @@ def _construir_filtros_pgp(
     codempresa: str = "ALL",
     agrupador: str = "ALL",
     dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
     mapa_cie10: Optional[dict] = None,
+    *,
+    aplicar_filtro_agrupappal: bool = True,
+    aplicar_filtro_codserv: bool = True,
 ) -> tuple[str, dict, bool]:
     dx1 = (dx1 or "").strip()
     condiciones = [
@@ -890,6 +940,20 @@ def _construir_filtros_pgp(
         _condicion_fecha_pgp(),
     ]
     params: dict = {"fecha_inicio": f_ini, "fecha_fin": f_fin}
+
+    if (
+        aplicar_filtro_agrupappal
+        and agrupappal
+        and agrupappal.strip()
+        and agrupappal.strip().upper() != "ALL"
+    ):
+        condiciones.append("UPPER(TRIM(t.agrupappal)) = UPPER(TRIM(:agrupappal))")
+        params["agrupappal"] = agrupappal.strip()
+
+    codserv_limpio = (codserv or "").strip()
+    if aplicar_filtro_codserv and codserv_limpio:
+        condiciones.append("UPPER(TRIM(t.codserv)) LIKE :codserv_like")
+        params["codserv_like"] = f"%{codserv_limpio.upper()}%"
 
     if codempresa in ("10243", "10244"):
         condiciones.append("t.codempresa = :codempresa")
@@ -979,9 +1043,18 @@ def _pgp_resumen_sanitas(
     codempresa: str = "ALL",
     agrupador: str = "ALL",
     dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
 ) -> tuple[list, int]:
     where_sql, params, vacio = _construir_filtros_pgp(
-        f_ini, f_fin, codempresa, agrupador, dx1, mapa_cie10
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
     )
     if vacio:
         return [], 0
@@ -1019,6 +1092,57 @@ def _pgp_resumen_sanitas(
     return filas, pacientes_unicos_rango
 
 
+def _pgp_ranking_agrupappal_sanitas(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str = "ALL",
+    agrupador: str = "ALL",
+    dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
+) -> list:
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
+    )
+    if vacio:
+        return []
+
+    _configurar_cursor_pgp(cur)
+    cur.execute(
+        f"""
+        SELECT
+            COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL') AS agrupappal,
+            SUM(NVL(t.total, 0)) AS total_facturado,
+            COUNT(DISTINCT t.identificacion) AS total_pacientes,
+            COUNT(*) AS total_registros
+        FROM tmpbi1 t
+        WHERE {where_sql}
+        GROUP BY COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL')
+        ORDER BY SUM(NVL(t.total, 0)) DESC
+        """,
+        params,
+    )
+    return [
+        {
+            "agrupappal": row[0],
+            "nombre": row[0],
+            "total": float(row[1] or 0),
+            "pacientes": int(row[2] or 0),
+            "registros": int(row[3] or 0),
+        }
+        for row in cur.fetchall()
+    ]
+
+
 def _pgp_por_agrupador_sanitas(
     cur,
     mapa_cie10: dict,
@@ -1027,9 +1151,18 @@ def _pgp_por_agrupador_sanitas(
     codempresa: str = "ALL",
     agrupador: str = "ALL",
     dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
 ) -> list:
     where_sql, params, vacio = _construir_filtros_pgp(
-        f_ini, f_fin, codempresa, agrupador, dx1, mapa_cie10
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
     )
     if vacio:
         return []
@@ -1102,9 +1235,18 @@ def _pgp_detalle_sanitas(
     codempresa: str = "ALL",
     agrupador: str = "ALL",
     dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
 ) -> list:
     where_sql, params, vacio = _construir_filtros_pgp(
-        f_ini, f_fin, codempresa, agrupador, dx1, mapa_cie10
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
     )
     if vacio:
         return []
@@ -1126,6 +1268,11 @@ def _pgp_detalle_sanitas(
                 ELSE t.empresa
             END AS empresa,
             t.fuente,
+            TRIM(t.concepto) AS concepto,
+            TRIM(t.servicio) AS servicio,
+            TRIM(t.codserv) AS codserv,
+            TRIM(t.agrupappal) AS agrupappal,
+            TRIM(t.agrupserv1) AS agrupserv1,
             t.identificacion,
             {col_nombre_sql} AS nombre_paciente,
             t.dx1,
@@ -1142,7 +1289,7 @@ def _pgp_detalle_sanitas(
     cur.execute(query, params)
     registros = []
     for r in cur.fetchall():
-        dx1_val = str(r[9] or "").strip()
+        dx1_val = str(r[14] or "").strip()
         agrupador_row = dx_to_agr.get(dx1_val.upper(), "OTROS")
         registros.append({
             "fecha": r[0],
@@ -1152,12 +1299,18 @@ def _pgp_detalle_sanitas(
             "codempresa": r[4],
             "empresa": r[5],
             "fuente": r[6] or "",
-            "identificacion": str(r[7] or ""),
-            "nombres": str(r[8] or "").strip(),
+            "concepto": str(r[7] or "").strip(),
+            "servicio": str(r[8] or "").strip(),
+            "codserv": str(r[9] or "").strip(),
+            "agrupappal": str(r[10] or "").strip(),
+            "agrupserv1": str(r[11] or "").strip(),
+            "agrupaserv1": str(r[11] or "").strip(),
+            "identificacion": str(r[12] or ""),
+            "nombres": str(r[13] or "").strip(),
             "agrupador": agrupador_row,
             "dx1": dx1_val,
-            "dx1nom": str(r[10] or "").strip(),
-            "total": float(r[11] or 0),
+            "dx1nom": str(r[15] or "").strip(),
+            "total": float(r[16] or 0),
         })
     return registros
 
@@ -1168,6 +1321,8 @@ def obtener_resumen_mensual_pgp_por_nota(
     fecha_inicio: Optional[str] = Query(None),
     fecha_fin: Optional[str] = Query(None),
     codempresa: str = Query("ALL"),
+    agrupappal: str = Query("ALL"),
+    codserv: str = Query(""),
     agrupador: str = Query("ALL"),
     dx1: str = Query(""),
     user=Depends(get_current_user),
@@ -1187,22 +1342,61 @@ def obtener_resumen_mensual_pgp_por_nota(
                 "fecha_inicio": f_ini,
                 "fecha_fin": f_fin,
                 "agrupadores": [],
+                "agrupappales": [],
                 "por_agrupador": [],
+                "ranking_agrupappal": [],
                 "data": [],
             }
         if eps_info["eps_key"] == "SANITAS":
-            cache_key = _pgp_cache_key(id_nota, f_ini, f_fin, codempresa, agrupador, dx1, "resumen")
+            cache_key = _pgp_cache_key(
+                id_nota,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
+                codserv,
+                "resumen",
+            )
             cached = _pgp_cache_get("resumen", cache_key)
             if cached is not None:
                 return cached
 
             mapa_cie10 = obtener_mapa_cie10(cur)
+            lista_agrupappales = obtener_agrupappales_con_datos_pgp(
+                cur,
+                mapa_cie10,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
+                codserv,
+            )
             lista_agrupadores = list(mapa_cie10.get("agrupadores_ordenados", []))
             filas, pacientes_unicos = _pgp_resumen_sanitas(
-                cur, mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1
+                cur,
+                mapa_cie10,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
+                codserv,
             )
-            por_agrupador = _pgp_por_agrupador_sanitas(
-                cur, mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1
+            ranking_agrupappal = _pgp_ranking_agrupappal_sanitas(
+                cur,
+                mapa_cie10,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
+                codserv,
             )
             payload = {
                 "configurado": True,
@@ -1210,8 +1404,10 @@ def obtener_resumen_mensual_pgp_por_nota(
                 "fecha_inicio": f_ini,
                 "fecha_fin": f_fin,
                 "agrupadores": lista_agrupadores,
+                "agrupappales": lista_agrupappales,
                 "pacientes_unicos_rango": pacientes_unicos,
-                "por_agrupador": por_agrupador,
+                "por_agrupador": [],
+                "ranking_agrupappal": ranking_agrupappal,
                 "data": filas,
             }
             _pgp_cache_set("resumen", cache_key, payload)
@@ -1222,7 +1418,9 @@ def obtener_resumen_mensual_pgp_por_nota(
             "fecha_inicio": f_ini,
             "fecha_fin": f_fin,
             "agrupadores": [],
+            "agrupappales": [],
             "por_agrupador": [],
+            "ranking_agrupappal": [],
             "data": [],
         }
     except HTTPException:
@@ -1241,6 +1439,8 @@ def obtener_detalle_pacientes_pgp_por_nota(
     fecha_inicio: Optional[str] = Query(None),
     fecha_fin: Optional[str] = Query(None),
     codempresa: str = Query("ALL"),
+    agrupappal: str = Query("ALL"),
+    codserv: str = Query(""),
     agrupador: str = Query("ALL"),
     dx1: str = Query(""),
     user=Depends(get_current_user),
@@ -1263,14 +1463,32 @@ def obtener_detalle_pacientes_pgp_por_nota(
                 "data": [],
             }
         if eps_info["eps_key"] == "SANITAS":
-            cache_key = _pgp_cache_key(id_nota, f_ini, f_fin, codempresa, agrupador, dx1, "detalle")
+            cache_key = _pgp_cache_key(
+                id_nota,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
+                codserv,
+                "detalle",
+            )
             cached = _pgp_cache_get("detalle", cache_key)
             if cached is not None:
                 return cached
 
             mapa_cie10 = obtener_mapa_cie10(cur)
             registros = _pgp_detalle_sanitas(
-                cur, mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1
+                cur,
+                mapa_cie10,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
+                codserv,
             )
             payload = {
                 "configurado": True,

@@ -152,34 +152,36 @@ function CustomTooltipPacientes({ active, payload }) {
   );
 }
 
-function CustomTooltipAgrupadorPgp({ active, payload }) {
+function CustomTooltipAgrupappalPgp({ active, payload }) {
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
+  const nombre = d.nombreCompleto || d.agrupappal || d.nombre || "—";
   return (
-    <div className="bg-white/95 backdrop-blur-xs border border-[#F2C6D4] shadow-xl rounded-xl p-3.5 text-xs text-slate-700 min-w-[260px] max-w-[340px]">
+    <div className="bg-white/95 backdrop-blur-xs border border-[#F2C6D4] shadow-xl rounded-xl p-3.5 text-xs text-slate-700 min-w-[260px] max-w-[360px]">
       <div className="flex items-center justify-between gap-2 mb-1">
         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FCE7EF] text-[#D81B60]">
           Top #{d.ranking}
         </span>
-        <span className="text-[11px] font-semibold text-slate-500">{d.porcentaje}% del total</span>
+        <span className="text-[11px] font-semibold text-slate-500">
+          {Number(d.porcentaje ?? 0).toFixed(2)}% del total
+        </span>
       </div>
       <p className="font-bold text-[#1B2A59] text-sm mb-2 border-b border-slate-100 pb-1.5 leading-snug">
-        {d.agrupador}
+        {nombre}
       </p>
-      <div className="flex items-center justify-between font-bold text-[#D81B60] mb-1">
-        <span>Valor Total PGP:</span>
-        <span>$ {Math.round(d.valorTotal).toLocaleString("es-CO")}</span>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+        Agrupador Principal (agrupappal)
+      </p>
+      <div className="flex items-center justify-between font-bold text-[#D81B60] mb-1.5">
+        <span>Valor Total Facturado ($):</span>
+        <span>$ {Math.round(d.total || 0).toLocaleString("es-CO")}</span>
       </div>
-      <div className="flex items-center justify-between text-slate-600">
-        <span>10243 Contributivo:</span>
-        <span className="font-semibold">$ {Math.round(d.valor10243).toLocaleString("es-CO")}</span>
-      </div>
-      <div className="flex items-center justify-between text-slate-600 mb-1.5">
-        <span>10244 Subsidiado:</span>
-        <span className="font-semibold">$ {Math.round(d.valor10244).toLocaleString("es-CO")}</span>
+      <div className="flex items-center justify-between text-slate-600 mb-1">
+        <span>Pacientes únicos:</span>
+        <span className="font-semibold">{Number(d.pacientes || 0).toLocaleString("es-CO")}</span>
       </div>
       <div className="flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-1">
-        <span>Atenciones / Registros:</span>
+        <span>Registros:</span>
         <span className="font-semibold text-slate-700">
           {Number(d.registros || 0).toLocaleString("es-CO")}
         </span>
@@ -272,6 +274,13 @@ export default function App() {
   const [paginaPacientes, setPaginaPacientes] = useState(1);
   const [pgpConfigurado, setPgpConfigurado] = useState(true);
   const [pgpCodEmpresa, setPgpCodEmpresa] = useState("ALL");
+  const [pgpAgrupappal, setPgpAgrupappal] = useState("ALL");
+  const [pgpCodservInput, setPgpCodservInput] = useState("");
+  const [opcionesAgrupappal, setOpcionesAgrupappal] = useState([]);
+  const [dropdownAgrupappalOpen, setDropdownAgrupappalOpen] = useState(false);
+  const [busquedaAgrupappal, setBusquedaAgrupappal] = useState("");
+  const dropdownAgrupappalRef = useRef(null);
+  const [detalleServicioModal, setDetalleServicioModal] = useState(null);
   const [pgpAgrupador, setPgpAgrupador] = useState("ALL"); // locnom (hiloc); 'OTROS' si sin cruce
   const [pgpDx1Input, setPgpDx1Input] = useState("");
   const [opcionesAgrupador, setOpcionesAgrupador] = useState([]);
@@ -281,12 +290,14 @@ export default function App() {
   const dropdownEmpresaRef = useRef(null);
   const dropdownAgrupadorRef = useRef(null);
   const [mostrarGraficasPgp, setMostrarGraficasPgp] = useState(true);
-  const [porAgrupadorPgp, setPorAgrupadorPgp] = useState([]);
+  const [rankingAgrupappalPgp, setRankingAgrupappalPgp] = useState([]);
   const [mostrarGraficaAgrupadores, setMostrarGraficaAgrupadores] = useState(true);
   const [pgpFiltrosAplicados, setPgpFiltrosAplicados] = useState({
     fechaInicio: `${anioActual}-01-01`,
     fechaFin: `${anioActual}-12-31`,
     codEmpresa: "ALL",
+    agrupappal: "ALL",
+    codserv: "",
     agrupador: "ALL",
     dx1: "",
   });
@@ -326,14 +337,20 @@ export default function App() {
     setVistaActiva("NOTA_TECNICA");
     setResumenPgp([]);
     setDetallePacientesPgp([]);
-    setPorAgrupadorPgp([]);
+    setRankingAgrupappalPgp([]);
     setPgpConfigurado(true);
     setBusquedaPaciente("");
     setPaginaPacientes(1);
     setPgpCodEmpresa("ALL");
+    setPgpAgrupappal("ALL");
+    setOpcionesAgrupappal([]);
+    setPgpCodservInput("");
+    setDetalleServicioModal(null);
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
     setOpcionesAgrupador([]);
+    setDropdownAgrupappalOpen(false);
+    setBusquedaAgrupappal("");
     setDropdownEmpresaOpen(false);
     setDropdownAgrupadorOpen(false);
     setBusquedaAgrupador("");
@@ -341,6 +358,8 @@ export default function App() {
       fechaInicio: `${anioActual}-01-01`,
       fechaFin: `${anioActual}-12-31`,
       codEmpresa: "ALL",
+      agrupappal: "ALL",
+      codserv: "",
       agrupador: "ALL",
       dx1: "",
     });
@@ -457,6 +476,8 @@ export default function App() {
     fIni = pgpFechaInicio,
     fFin = pgpFechaFin,
     codEmp = pgpCodEmpresa,
+    agrPpal = pgpAgrupappal,
+    codServVal = pgpCodservInput,
     agr = pgpAgrupador,
     dx1Val = pgpDx1Input
   ) => {
@@ -480,6 +501,8 @@ export default function App() {
       fecha_inicio: fIni,
       fecha_fin: fFin,
       codempresa: codEmp || "ALL",
+      agrupappal: agrPpal || "ALL",
+      codserv: (codServVal || "").trim(),
       agrupador: agr || "ALL",
       dx1: (dx1Val || "").trim(),
     });
@@ -501,15 +524,28 @@ export default function App() {
         if (Array.isArray(data.agrupadores)) {
           setOpcionesAgrupador(data.agrupadores);
         }
+        let agrupappalAplicado = agrPpal || "ALL";
+        let codservAplicado = (codServVal || "").trim();
+        if (Array.isArray(data.agrupappales)) {
+          setOpcionesAgrupappal(data.agrupappales);
+          if (agrupappalAplicado !== "ALL" && !data.agrupappales.includes(agrupappalAplicado)) {
+            setPgpAgrupappal("ALL");
+            agrupappalAplicado = "ALL";
+          }
+        }
         if (typeof data.pacientes_unicos_rango === "number") {
           setPacientesUnicosRango(data.pacientes_unicos_rango);
         }
-        setPorAgrupadorPgp(Array.isArray(data.por_agrupador) ? data.por_agrupador : []);
+        setRankingAgrupappalPgp(
+          Array.isArray(data.ranking_agrupappal) ? data.ranking_agrupappal : []
+        );
         setPaginaPacientes(1);
         setPgpFiltrosAplicados({
           fechaInicio: fIni,
           fechaFin: fFin,
           codEmpresa: codEmp || "ALL",
+          agrupappal: agrupappalAplicado,
+          codserv: codservAplicado,
           agrupador: agr || "ALL",
           dx1: (dx1Val || "").trim(),
         });
@@ -563,6 +599,8 @@ export default function App() {
         pgpFechaInicio,
         pgpFechaFin,
         pgpCodEmpresa,
+        pgpAgrupappal,
+        pgpCodservInput,
         pgpAgrupador,
         pgpDx1Input
       );
@@ -584,6 +622,9 @@ export default function App() {
       }
       if (dropdownEmpresaRef.current && !dropdownEmpresaRef.current.contains(event.target)) {
         setDropdownEmpresaOpen(false);
+      }
+      if (dropdownAgrupappalRef.current && !dropdownAgrupappalRef.current.contains(event.target)) {
+        setDropdownAgrupappalOpen(false);
       }
       if (menuGuiaRef.current && !menuGuiaRef.current.contains(event.target)) {
         setMenuGuiaOpen(false);
@@ -993,6 +1034,23 @@ export default function App() {
     });
   }, [resumenPgp]);
 
+  const { rankingAgrupappalChart, totalAnalizadoAgrupappal } = useMemo(() => {
+    const base = Array.isArray(rankingAgrupappalPgp) ? rankingAgrupappalPgp : [];
+    const totalAnalizado = base.reduce((acc, item) => acc + (Number(item.total) || 0), 0);
+    const chart = base.map((item, idx) => {
+      const total = Number(item.total) || 0;
+      const nombreCompleto = item.agrupappal || item.nombre || "SIN AGRUPADOR PRINCIPAL";
+      return {
+        ...item,
+        agrupappal: nombreCompleto,
+        nombreCompleto,
+        ranking: idx + 1,
+        porcentaje: totalAnalizado > 0 ? (total / totalAnalizado) * 100 : 0,
+      };
+    });
+    return { rankingAgrupappalChart: chart, totalAnalizadoAgrupappal: totalAnalizado };
+  }, [rankingAgrupappalPgp]);
+
   const detallePacientesFiltrados = useMemo(() => {
     const q = busquedaPaciente.trim().toLowerCase();
     if (!q) return detallePacientesPgp;
@@ -1027,17 +1085,36 @@ export default function App() {
     );
   }, [opcionesAgrupador, busquedaAgrupador]);
 
+  const agrupappalesFiltrados = useMemo(() => {
+    const q = busquedaAgrupappal.trim().toLowerCase();
+    if (!q) return opcionesAgrupappal;
+    return opcionesAgrupappal.filter((v) => v.toLowerCase().includes(q));
+  }, [opcionesAgrupappal, busquedaAgrupappal]);
+
+  useEffect(() => {
+    if (!detalleServicioModal) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setDetalleServicioModal(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [detalleServicioModal]);
+
   const filtrosPgpPendientes = useMemo(
     () =>
       pgpFechaInicio !== pgpFiltrosAplicados.fechaInicio ||
       pgpFechaFin !== pgpFiltrosAplicados.fechaFin ||
       pgpCodEmpresa !== pgpFiltrosAplicados.codEmpresa ||
+      pgpAgrupappal !== pgpFiltrosAplicados.agrupappal ||
+      (pgpCodservInput || "").trim() !== (pgpFiltrosAplicados.codserv || "").trim() ||
       pgpAgrupador !== pgpFiltrosAplicados.agrupador ||
       (pgpDx1Input || "").trim() !== (pgpFiltrosAplicados.dx1 || "").trim(),
     [
       pgpFechaInicio,
       pgpFechaFin,
       pgpCodEmpresa,
+      pgpAgrupappal,
+      pgpCodservInput,
       pgpAgrupador,
       pgpDx1Input,
       pgpFiltrosAplicados,
@@ -1048,12 +1125,15 @@ export default function App() {
     if (!nota?.id_nota) return;
     setDropdownEmpresaOpen(false);
     setDropdownAgrupadorOpen(false);
+    setDropdownAgrupappalOpen(false);
     setPaginaPacientes(1);
     cargarDatosPgp(
       nota.id_nota,
       pgpFechaInicio,
       pgpFechaFin,
       pgpCodEmpresa,
+      pgpAgrupappal,
+      pgpCodservInput,
       pgpAgrupador,
       pgpDx1Input
     );
@@ -1061,19 +1141,28 @@ export default function App() {
 
   const tieneAgrupadorSeleccionado = pgpAgrupador !== "ALL";
   const tieneDx1Escrito = pgpDx1Input.trim().length > 0;
+  const tieneCodservEscrito = pgpCodservInput.trim().length > 0;
   const hayFiltrosActivos =
-    pgpCodEmpresa !== "ALL" || tieneAgrupadorSeleccionado || tieneDx1Escrito;
+    pgpCodEmpresa !== "ALL" ||
+    pgpAgrupappal !== "ALL" ||
+    tieneCodservEscrito ||
+    tieneAgrupadorSeleccionado ||
+    tieneDx1Escrito;
 
   const handleLimpiarFiltrosPgp = () => {
     setPgpCodEmpresa("ALL");
+    setPgpAgrupappal("ALL");
+    setBusquedaAgrupappal("");
+    setPgpCodservInput("");
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
     setBusquedaAgrupador("");
     setDropdownEmpresaOpen(false);
     setDropdownAgrupadorOpen(false);
+    setDropdownAgrupappalOpen(false);
     setPaginaPacientes(1);
     if (nota?.id_nota) {
-      cargarDatosPgp(nota.id_nota, pgpFechaInicio, pgpFechaFin, "ALL", "ALL", "");
+      cargarDatosPgp(nota.id_nota, pgpFechaInicio, pgpFechaFin, "ALL", "ALL", "", "ALL", "");
     }
   };
 
@@ -1126,7 +1215,16 @@ export default function App() {
                 setPgpFechaInicio(ini);
                 setPgpFechaFin(fin);
                 setPaginaPacientes(1);
-                cargarDatosPgp(nota.id_nota, ini, fin, pgpCodEmpresa, pgpAgrupador, pgpDx1Input);
+                cargarDatosPgp(
+                  nota.id_nota,
+                  ini,
+                  fin,
+                  pgpCodEmpresa,
+                  pgpAgrupappal,
+                  pgpCodservInput,
+                  pgpAgrupador,
+                  pgpDx1Input
+                );
               }}
               className="px-3.5 py-2 text-sm font-semibold text-[#1B2A59] bg-white hover:bg-[#FDF7F9] border border-[#F2C6D4] rounded-lg transition cursor-pointer"
             >
@@ -1141,6 +1239,7 @@ export default function App() {
                 onClick={() => {
                   setDropdownEmpresaOpen((prev) => !prev);
                   setDropdownAgrupadorOpen(false);
+                  setDropdownAgrupappalOpen(false);
                 }}
                 className={`w-80 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownEmpresaOpen
@@ -1196,6 +1295,136 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <div ref={dropdownAgrupappalRef} className="relative">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador Principal</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setDropdownAgrupappalOpen((prev) => !prev);
+                  setDropdownEmpresaOpen(false);
+                  setDropdownAgrupadorOpen(false);
+                  setBusquedaAgrupappal("");
+                }}
+                className={`w-64 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                  dropdownAgrupappalOpen
+                    ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
+                    : pgpAgrupappal !== "ALL"
+                    ? "border-[#D81B60]/60 bg-[#FFF9FB]"
+                    : "border-slate-300 hover:border-slate-400"
+                }`}
+              >
+                <span className="truncate font-medium text-slate-800">
+                  {opcionesAgrupappal.length === 0
+                    ? "Sin datos disponibles"
+                    : pgpAgrupappal === "ALL"
+                    ? `Todos (${opcionesAgrupappal.length})`
+                    : pgpAgrupappal}
+                </span>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className={`w-4 h-4 shrink-0 text-slate-500 transition-transform ${
+                    dropdownAgrupappalOpen ? "rotate-180 text-[#D81B60]" : ""
+                  }`}
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+              {dropdownAgrupappalOpen && (
+                <div className="absolute left-0 mt-1.5 w-72 sm:w-80 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                  {opcionesAgrupappal.length > 6 && (
+                    <div className="p-2 border-b border-slate-100 bg-slate-50/70">
+                      <input
+                        type="text"
+                        value={busquedaAgrupappal}
+                        onChange={(e) => setBusquedaAgrupappal(e.target.value)}
+                        placeholder="Buscar agrupador principal..."
+                        autoFocus
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#D81B60]"
+                      />
+                    </div>
+                  )}
+                  <div className="max-h-64 overflow-y-auto custom-scrollbar py-1 divide-y divide-slate-100">
+                    {opcionesAgrupappal.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-400 text-center">Sin datos disponibles</div>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPgpAgrupappal("ALL");
+                            setDropdownAgrupappalOpen(false);
+                            setBusquedaAgrupappal("");
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                            pgpAgrupappal === "ALL"
+                              ? "bg-[#FCE7EF] text-[#D81B60] font-bold"
+                              : "text-slate-700 hover:bg-slate-50 font-medium"
+                          }`}
+                        >
+                          <span>Todos ({opcionesAgrupappal.length})</span>
+                          {pgpAgrupappal === "ALL" && <span className="shrink-0">✓</span>}
+                        </button>
+                        {agrupappalesFiltrados.length === 0 ? (
+                          <div className="px-3.5 py-3 text-xs text-slate-400 text-center">No se encontraron valores</div>
+                        ) : (
+                          agrupappalesFiltrados.map((val) => {
+                            const activo = pgpAgrupappal === val;
+                            return (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => {
+                                  setPgpAgrupappal(val);
+                                  setDropdownAgrupappalOpen(false);
+                                  setBusquedaAgrupappal("");
+                                }}
+                                className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                                  activo
+                                    ? "bg-[#FCE7EF] text-[#D81B60] font-bold"
+                                    : "text-slate-700 hover:bg-slate-50 font-medium"
+                                }`}
+                              >
+                                <span className="leading-snug">{val}</span>
+                                {activo && <span className="shrink-0">✓</span>}
+                              </button>
+                            );
+                          })
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div data-tour="filtro-codserv-pgp">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Código Servicio (codserv)</label>
+              <input
+                type="text"
+                value={pgpCodservInput}
+                onChange={(e) => setPgpCodservInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    aplicarFiltrosPgp();
+                  }
+                }}
+                placeholder="Ej: 890201 o 9925..."
+                className={`w-56 px-3 py-2 text-sm bg-white border rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none transition ${
+                  tieneCodservEscrito
+                    ? "border-[#D81B60]/60 bg-[#FFF9FB] focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15"
+                    : "border-slate-300 focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15"
+                }`}
+              />
+            </div>
+
             <div data-tour="filtros-excluyentes-pgp" className="flex flex-wrap items-end gap-3">
             <div ref={dropdownAgrupadorRef} className="relative">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
@@ -1211,6 +1440,7 @@ export default function App() {
                   if (tieneDx1Escrito) return;
                   setDropdownAgrupadorOpen((prev) => !prev);
                   setDropdownEmpresaOpen(false);
+                  setDropdownAgrupappalOpen(false);
                   setBusquedaAgrupador("");
                 }}
                 className={`w-72 px-3 py-2 text-sm border rounded-lg text-left flex items-center justify-between gap-2 transition ${
@@ -1394,15 +1624,9 @@ export default function App() {
                   onClick={() => {
                     setDropdownEmpresaOpen(false);
                     setDropdownAgrupadorOpen(false);
+                    setDropdownAgrupappalOpen(false);
                     setPaginaPacientes(1);
-                    cargarDatosPgp(
-                      nota.id_nota,
-                      pgpFechaInicio,
-                      pgpFechaFin,
-                      pgpCodEmpresa,
-                      pgpAgrupador,
-                      pgpDx1Input
-                    );
+                    aplicarFiltrosPgp();
                   }}
                   className={`px-5 py-2 text-sm font-semibold text-white rounded-lg shadow-xs transition whitespace-nowrap inline-flex items-center gap-2 ${
                     filtrosPgpPendientes ? "ring-2 ring-amber-300 ring-offset-1" : ""
@@ -1646,13 +1870,13 @@ export default function App() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-bold text-[#1B2A59]">
-                      Consumo PGP ($) por Agrupador · Mayor a Menor
+                      Consumo PGP ($) por Agrupador Principal · Mayor a Menor
                     </h3>
                     <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4]">
                       {pgpFiltrosAplicados.fechaInicio} a {pgpFiltrosAplicados.fechaFin}
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#EEF2FF] text-[#1B2A59] border border-[#C7D2FE]">
-                      {porAgrupadorPgp.length} agrupadores
+                      {rankingAgrupappalChart.length} agrupadores principales
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1672,40 +1896,36 @@ export default function App() {
 
             {mostrarGraficaAgrupadores && (
               <div className="mt-4 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs">
-                {porAgrupadorPgp.length === 0 ? (
+                {rankingAgrupappalChart.length === 0 ? (
                   <div className="h-[260px] flex items-center justify-center text-sm text-slate-400">
-                    Sin consumos por agrupador registrados en el rango de fechas seleccionado
+                    Sin consumos por agrupador principal en el rango y filtros seleccionados
                   </div>
                 ) : (
                   <>
-                    {porAgrupadorPgp.length > 10 && (
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 mb-2 px-1">
-                        <span>
-                          Mayor consumo a la izquierda · Total analizado:{" "}
-                          <strong className="text-[#1B2A59]">
-                            ${" "}
-                            {Math.round(
-                              porAgrupadorPgp.reduce((acc, item) => acc + item.valorTotal, 0)
-                            ).toLocaleString("es-CO")}
-                          </strong>
-                        </span>
-                        <span className="font-medium text-[#D81B60]">
-                          Desliza horizontalmente para ver los {porAgrupadorPgp.length} agrupadores →
-                        </span>
-                      </div>
-                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 mb-2 px-1">
+                      <span>
+                        Mayor consumo a la izquierda · Total analizado:{" "}
+                        <strong className="text-[#1B2A59]">
+                          $ {Math.round(totalAnalizadoAgrupappal).toLocaleString("es-CO")}
+                        </strong>
+                      </span>
+                      <span className="font-medium text-[#D81B60]">
+                        Desliza horizontalmente para ver los {rankingAgrupappalChart.length} agrupadores
+                        principales →
+                      </span>
+                    </div>
 
                     <div className="w-full overflow-x-auto custom-scrollbar pb-2">
                       <div
                         style={{
-                          width: `${Math.max(980, porAgrupadorPgp.length * 86)}px`,
-                          height: "390px",
+                          width: `${Math.max(960, rankingAgrupappalChart.length * 95)}px`,
+                          height: "400px",
                         }}
                       >
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart
-                            data={porAgrupadorPgp}
-                            margin={{ top: 24, right: 28, left: 16, bottom: 86 }}
+                            data={rankingAgrupappalChart}
+                            margin={{ top: 28, right: 28, left: 16, bottom: 88 }}
                           >
                             <defs>
                               <linearGradient id="gradAgrupadorValorPgp" x1="0" y1="0" x2="0" y2="1">
@@ -1716,16 +1936,16 @@ export default function App() {
                             </defs>
                             <CartesianGrid stroke="#FCE7EF" strokeDasharray="3 3" vertical={false} />
                             <XAxis
-                              dataKey="agrupador"
-                              angle={-34}
+                              dataKey="agrupappal"
+                              angle={-30}
                               textAnchor="end"
-                              height={86}
+                              height={85}
                               interval={0}
                               axisLine={{ stroke: "#F2C6D4" }}
                               tickLine={false}
                               tick={{ fill: "#334155", fontSize: 11, fontWeight: 600 }}
                               tickFormatter={(val) =>
-                                val && val.length > 19 ? `${val.slice(0, 18)}…` : val
+                                val && val.length > 26 ? `${val.slice(0, 25)}…` : val
                               }
                             />
                             <YAxis
@@ -1742,18 +1962,18 @@ export default function App() {
                               }}
                             />
                             <Tooltip
-                              content={<CustomTooltipAgrupadorPgp />}
+                              content={<CustomTooltipAgrupappalPgp />}
                               cursor={{ fill: "#FCE7EF", opacity: 0.45, radius: 6 }}
                             />
                             <Bar
-                              dataKey="valorTotal"
+                              dataKey="total"
                               fill="url(#gradAgrupadorValorPgp)"
-                              radius={[6, 6, 0, 0]}
-                              maxBarSize={42}
+                              radius={[8, 8, 0, 0]}
+                              maxBarSize={48}
                               animationDuration={500}
                             >
                               <LabelList
-                                dataKey="valorTotal"
+                                dataKey="total"
                                 position="top"
                                 formatter={(val) => {
                                   if (!val || val <= 0) return "";
@@ -1916,6 +2136,7 @@ export default function App() {
                       <th className="border border-[#F2C6D4] px-2 py-2">Cod. Empresa</th>
                       <th className="border border-[#F2C6D4] px-2 py-2">Empresa</th>
                       <th className="border border-[#F2C6D4] px-2 py-2">Fuente</th>
+                      <th className="border border-[#F2C6D4] px-2 py-2">Concepto</th>
                       <th className="border border-[#F2C6D4] px-2 py-2">Identificación</th>
                       <th className="border border-[#F2C6D4] px-2 py-2">Nombres</th>
                       <th className="border border-[#F2C6D4] px-2 py-2">Agrupador</th>
@@ -1934,6 +2155,29 @@ export default function App() {
                         <td className="border border-[#F2C6D4] px-2 py-1 text-center font-mono">{p.codempresa}</td>
                         <td className="border border-[#F2C6D4] px-2 py-1">{p.empresa}</td>
                         <td className="border border-[#F2C6D4] px-2 py-1 text-center">{p.fuente}</td>
+                        <td className="border border-[#F2C6D4] px-2 py-1">
+                          <button
+                            type="button"
+                            onClick={() => setDetalleServicioModal(p)}
+                            title="Clic para ver el detalle del servicio prestado"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wide bg-white hover:bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4] hover:border-[#D81B60] shadow-2xs transition cursor-pointer max-w-[190px]"
+                          >
+                            <span className="truncate">{p.concepto || "SIN CONCEPTO"}</span>
+                            <svg
+                              xmlns="http://www.w3.org/2000/svg"
+                              viewBox="0 0 20 20"
+                              fill="currentColor"
+                              className="w-3.5 h-3.5 shrink-0 opacity-75"
+                            >
+                              <path d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z" />
+                              <path
+                                fillRule="evenodd"
+                                d="M.664 10.59a1.651 1.651 0 010-1.186A10.004 10.004 0 0110 3c4.257 0 7.893 2.66 9.336 6.41.147.381.146.804 0 1.186A10.004 10.004 0 0110 17c-4.257 0-7.893-2.66-9.336-6.41zM14 10a4 4 0 11-8 0 4 4 0 018 0z"
+                                clipRule="evenodd"
+                              />
+                            </svg>
+                          </button>
+                        </td>
                         <td className="border border-[#F2C6D4] px-2 py-1 font-mono font-semibold">{p.identificacion}</td>
                         <td className="border border-[#F2C6D4] px-2 py-1">{p.nombres}</td>
                         <td className="border border-[#F2C6D4] px-2 py-1">{p.agrupador}</td>
@@ -1944,7 +2188,7 @@ export default function App() {
                     ))}
                     {detallePacientesPagina.length === 0 && !cargandoDetallePgp && (
                       <tr>
-                        <td colSpan={13} className="text-center py-8 text-slate-500">
+                        <td colSpan={14} className="text-center py-8 text-slate-500">
                           Sin registros para el filtro aplicado.
                         </td>
                       </tr>
@@ -2885,6 +3129,111 @@ export default function App() {
           </>
           )}
         </main>
+      )}
+
+      {detalleServicioModal && (
+        <div
+          onClick={() => setDetalleServicioModal(null)}
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-2xl rounded-2xl border border-[#F2C6D4] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          >
+            <div className="bg-[#1B2A59] px-6 py-4 flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-[#D81B60] text-white">
+                    {detalleServicioModal.concepto || "CONCEPTO"}
+                  </span>
+                  <span className="text-xs text-slate-300 font-medium">{detalleServicioModal.fecha}</span>
+                </div>
+                <h3 className="text-base font-bold text-white mt-1">Detalle del Servicio Prestado</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetalleServicioModal(null)}
+                className="w-8 h-8 rounded-lg bg-white/10 hover:bg-[#D81B60] text-white flex items-center justify-center font-bold transition cursor-pointer"
+                title="Cerrar ventana"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-6 space-y-5">
+              <div className="bg-[#FFF7FA] border border-[#F2C6D4] rounded-xl p-4">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#D81B60]">
+                      Servicio Registrado (tmpbi1 · servicio)
+                    </span>
+                    {detalleServicioModal.codserv ? (
+                      <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                        Código servicio (codserv):{" "}
+                        <strong className="text-[#1B2A59] font-mono">{detalleServicioModal.codserv}</strong>
+                      </p>
+                    ) : null}
+                  </div>
+                  <span className="text-sm font-extrabold text-[#1B2A59] shrink-0">
+                    $ {Math.round(Number(detalleServicioModal.total || 0)).toLocaleString("es-CO")}
+                  </span>
+                </div>
+                <p className="text-sm font-bold text-slate-900 leading-relaxed whitespace-pre-wrap">
+                  {detalleServicioModal.servicio || "Sin descripción de servicio registrada"}
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Paciente</p>
+                  <p className="font-bold text-slate-800 mt-0.5">{detalleServicioModal.nombres || "—"}</p>
+                  <p className="text-slate-500 mt-0.5">
+                    ID:{" "}
+                    <strong className="text-slate-700">{detalleServicioModal.identificacion || "—"}</strong>
+                  </p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Empresa / Régimen</p>
+                  <p className="font-bold text-[#1B2A59] mt-0.5">
+                    {detalleServicioModal.codempresa} · {detalleServicioModal.empresa || "—"}
+                  </p>
+                  <p className="text-slate-500 mt-0.5">
+                    Fuente: <strong className="text-slate-700">{detalleServicioModal.fuente || "—"}</strong> ·
+                    Tarifa: <strong className="text-slate-700">{detalleServicioModal.tarifa || "—"}</strong>
+                  </p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Agrupador Principal (agrupappal)</p>
+                  <p className="font-bold text-slate-800 mt-0.5">{detalleServicioModal.agrupappal || "Sin dato"}</p>
+                </div>
+                <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Agrupador Servicio (agrupserv1)</p>
+                  <p className="font-bold text-slate-800 mt-0.5">
+                    {detalleServicioModal.agrupserv1 || detalleServicioModal.agrupaserv1 || "Sin dato"}
+                  </p>
+                </div>
+                <div className="sm:col-span-2 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Diagnóstico Principal y Agrupador CIE-10</p>
+                  <p className="font-bold text-slate-800 mt-0.5">
+                    <span className="text-[#D81B60] mr-1.5">{detalleServicioModal.dx1}</span>
+                    {detalleServicioModal.dx1nom || "—"}
+                  </p>
+                  <p className="text-slate-500 mt-1">
+                    Agrupador diagnóstico:{" "}
+                    <strong className="text-[#1B2A59]">{detalleServicioModal.agrupador || "OTROS"}</strong>
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setDetalleServicioModal(null)}
+                className="px-5 py-2 text-xs font-bold text-white bg-[#D81B60] hover:bg-[#B81450] rounded-lg transition cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {modalObs && (

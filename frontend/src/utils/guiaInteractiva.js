@@ -230,7 +230,7 @@ export function iniciarTourGuia(tipoTour, callbacks = {}) {
       popover: {
         title: "15. Ejecutar Consulta (Afecta Ambas Vistas)",
         description:
-          "Ningún filtro consulta hasta que presiones <b>Filtrar</b>. Al ejecutarlo, los criterios elegidos (Fechas, Empresa/Régimen y Agrupador o CIE-10) actualizan <b>simultáneamente tanto 1. Consolidado Mensual como 2. Detalle Paciente por Paciente</b>.",
+          "Ningún filtro consulta hasta que presiones <b>Filtrar</b> (o <b>Enter</b> en Código Servicio o CIE-10). Los criterios elegidos —fechas, empresa/régimen, agrupador principal, <b>codserv</b>, agrupador o CIE-10— actualizan <b>simultáneamente 1. Consolidado Mensual y 2. Detalle Paciente por Paciente</b>.",
         side: "left",
         align: "center",
       },
@@ -252,7 +252,7 @@ export function iniciarTourGuia(tipoTour, callbacks = {}) {
       popover: {
         title: "17. Ranking de Consumo por Agrupador",
         description:
-          "Gráfica ordenada de <b>mayor a menor consumo ($)</b> con desplazamiento horizontal para inspeccionar los 72 agrupadores y su participación porcentual.",
+          "Gráfica de <b>mayor a menor consumo ($)</b> por <b>Agrupador Principal (<code>agrupappal</code>)</b>, con scroll horizontal, participación % y pacientes únicos por categoría.",
         side: "top",
         align: "center",
       },
