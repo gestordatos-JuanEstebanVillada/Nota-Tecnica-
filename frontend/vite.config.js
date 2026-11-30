@@ -7,4 +7,8 @@ export default defineConfig({
     port: 5173,
     host: true,
   },
+  appType: "spa",
+  preview: {
+    port: 5173,
+  },
 });

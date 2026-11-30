@@ -28,3 +28,97 @@ body {
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #d81b60;
 }
+
+/* Estilos institucionales para Driver.js */
+.driver-popover.liga-driver-popover {
+  background-color: #ffffff;
+  color: #1e293b;
+  border: 1.5px solid #f2c6d4;
+  border-radius: 16px;
+  box-shadow: 0 20px 40px -12px rgba(27, 42, 89, 0.28);
+  padding: 18px 20px;
+  max-width: 390px;
+  font-family: inherit;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-title {
+  color: #1b2a59;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.35;
+  margin-bottom: 6px;
+  padding-right: 20px;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-description {
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-progress-text {
+  color: #d81b60;
+  font-size: 11px;
+  font-weight: 700;
+  background: #fce7ef;
+  padding: 2px 8px;
+  border-radius: 9999px;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-footer {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+  gap: 8px;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-next-btn,
+.driver-popover.liga-driver-popover .driver-popover-done-btn {
+  background-color: #d81b60 !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 8px !important;
+  padding: 6px 13px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  text-shadow: none !important;
+  transition: background-color 0.15s ease;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-next-btn:hover,
+.driver-popover.liga-driver-popover .driver-popover-done-btn:hover {
+  background-color: #b81450 !important;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-prev-btn {
+  background-color: #f8fafc !important;
+  color: #1b2a59 !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 8px !important;
+  padding: 6px 12px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  text-shadow: none !important;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-prev-btn:hover {
+  background-color: #eef2ff !important;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-close-btn {
+  color: #94a3b8 !important;
+  font-size: 18px !important;
+  top: 12px !important;
+  right: 12px !important;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-close-btn:hover {
+  color: #d81b60 !important;
+}
+
+/* Resaltado temporal al saltar desde Centro de Documentación */
+.liga-doc-highlight {
+  box-shadow: 0 0 0 4px rgba(216, 27, 96, 0.45);
+  border-radius: 10px;
+  transition: box-shadow 0.35s ease;
+}

@@ -1019,6 +1019,81 @@ def _pgp_resumen_sanitas(
     return filas, pacientes_unicos_rango
 
 
+def _pgp_por_agrupador_sanitas(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str = "ALL",
+    agrupador: str = "ALL",
+    dx1: str = "",
+) -> list:
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini, f_fin, codempresa, agrupador, dx1, mapa_cie10
+    )
+    if vacio:
+        return []
+
+    _configurar_cursor_pgp(cur)
+    cur.execute(
+        f"""
+        SELECT
+            t.codempresa,
+            UPPER(TRIM(t.dx1)) AS dx1,
+            COUNT(*) AS registros,
+            SUM(NVL(t.total, 0)) AS valor_total
+        FROM tmpbi1 t
+        WHERE {where_sql}
+        GROUP BY t.codempresa, UPPER(TRIM(t.dx1))
+        """,
+        params,
+    )
+    filas_dx = cur.fetchall()
+
+    dx_to_agr = mapa_cie10.get("dx_to_agrupador", {})
+    acumulado_agr: dict[str, dict] = {}
+    gran_total_valor = 0.0
+
+    for codempresa, dx1_cod, registros, valor_total in filas_dx:
+        agr = dx_to_agr.get(dx1_cod, "OTROS") if dx1_cod else "OTROS"
+        val = float(valor_total or 0)
+        regs = int(registros or 0)
+        cod = str(codempresa or "")
+        gran_total_valor += val
+
+        if agr not in acumulado_agr:
+            acumulado_agr[agr] = {
+                "agrupador": agr,
+                "valorTotal": 0.0,
+                "valor10243": 0.0,
+                "valor10244": 0.0,
+                "registros": 0,
+            }
+
+        acumulado_agr[agr]["valorTotal"] += val
+        acumulado_agr[agr]["registros"] += regs
+        if cod == "10243":
+            acumulado_agr[agr]["valor10243"] += val
+        elif cod == "10244":
+            acumulado_agr[agr]["valor10244"] += val
+
+    por_agrupador = sorted(
+        acumulado_agr.values(),
+        key=lambda item: item["valorTotal"],
+        reverse=True,
+    )
+
+    for idx, item in enumerate(por_agrupador, start=1):
+        item["ranking"] = idx
+        item["porcentaje"] = (
+            round((item["valorTotal"] / gran_total_valor) * 100, 2)
+            if gran_total_valor > 0
+            else 0.0
+        )
+
+    return por_agrupador
+
+
 def _pgp_detalle_sanitas(
     cur,
     mapa_cie10: dict,
@@ -1112,6 +1187,7 @@ def obtener_resumen_mensual_pgp_por_nota(
                 "fecha_inicio": f_ini,
                 "fecha_fin": f_fin,
                 "agrupadores": [],
+                "por_agrupador": [],
                 "data": [],
             }
         if eps_info["eps_key"] == "SANITAS":
@@ -1125,6 +1201,9 @@ def obtener_resumen_mensual_pgp_por_nota(
             filas, pacientes_unicos = _pgp_resumen_sanitas(
                 cur, mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1
             )
+            por_agrupador = _pgp_por_agrupador_sanitas(
+                cur, mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1
+            )
             payload = {
                 "configurado": True,
                 "contratante": eps_info["contratante"],
@@ -1132,6 +1211,7 @@ def obtener_resumen_mensual_pgp_por_nota(
                 "fecha_fin": f_fin,
                 "agrupadores": lista_agrupadores,
                 "pacientes_unicos_rango": pacientes_unicos,
+                "por_agrupador": por_agrupador,
                 "data": filas,
             }
             _pgp_cache_set("resumen", cache_key, payload)
@@ -1142,6 +1222,7 @@ def obtener_resumen_mensual_pgp_por_nota(
             "fecha_inicio": f_ini,
             "fecha_fin": f_fin,
             "agrupadores": [],
+            "por_agrupador": [],
             "data": [],
         }
     except HTTPException:
