@@ -268,7 +268,7 @@ export const manualUsuarioCapitulos = [
         titulo: "Recharts mensual y ranking",
         bloques: [
           bloque("parrafo", {
-            html: "Barras de <b>Pacientes Atendidos</b> y área de <b>Valor Total PGP ($)</b> por mes. Ranking de consumo por <b>Agrupador Principal (<code>agrupappal</code>)</b> — suma de <code>tmpbi1.total</code>, ordenado de mayor a menor.",
+            html: "Barras de <b>Pacientes Atendidos</b> y área de <b>Valor Total PGP ($)</b> por mes. Ranking por <b>Agrupador Principal (<code>agrupappal</code>)</b>. En <b>Comparativo y Alertas PGP</b> se cruza el techo mensual de la Nota Técnica (sin <code>COTIZACIONES</code>) contra la ejecución real por <code>agrupappal</code>.",
           }),
         ],
         destino: "PACIENTES_PGP_GRAFICAS",

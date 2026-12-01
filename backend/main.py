@@ -1,7 +1,9 @@
 import io
 import json
+import re
 import time
 import traceback
+import unicodedata
 from datetime import date
 from typing import List, Optional
 import oracledb
@@ -832,12 +834,31 @@ def _pgp_cache_key(
     agrupappal: str,
     codserv: str,
     tipo: str,
+    orden_total: str = "default",
 ) -> str:
+    orden_key = ""
+    if tipo == "detalle":
+        orden_key = f"|{(orden_total or 'default').strip().lower()}"
     return (
         f"{tipo}|{id_nota}|{f_ini}|{f_fin}|{codempresa}|{agrupador}|"
         f"{(dx1 or '').strip().upper()}|{(agrupappal or 'ALL').strip().upper()}|"
-        f"{(codserv or '').strip().upper()}"
+        f"{(codserv or '').strip().upper()}{orden_key}"
     )
+
+
+def _orden_sql_detalle_pgp(orden_limpio: str) -> str:
+    if orden_limpio == "desc":
+        return "NVL(t.total, 0) DESC, t.fecha DESC, t.identificacion ASC"
+    if orden_limpio == "asc":
+        return "NVL(t.total, 0) ASC, t.fecha ASC, t.identificacion ASC"
+    return "t.fecha ASC, t.codempresa ASC, t.identificacion ASC"
+
+
+def _normalizar_orden_total_pgp(orden_total: str) -> str:
+    orden_limpio = (orden_total or "default").strip().lower()
+    if orden_limpio not in ("default", "desc", "asc"):
+        return "default"
+    return orden_limpio
 
 
 def _pgp_cache_get(tipo: str, key: str):
@@ -1237,6 +1258,7 @@ def _pgp_detalle_sanitas(
     dx1: str = "",
     agrupappal: str = "ALL",
     codserv: str = "",
+    orden_total: str = "default",
 ) -> list:
     where_sql, params, vacio = _construir_filtros_pgp(
         f_ini,
@@ -1254,6 +1276,8 @@ def _pgp_detalle_sanitas(
     col_nombre = _resolver_col_nombre_tmpbi1(cur)
     col_nombre_sql = f"t.{col_nombre}" if col_nombre else "''"
     dx_to_agr = mapa_cie10.get("dx_to_agrupador", {})
+    orden_limpio = _normalizar_orden_total_pgp(orden_total)
+    order_by_sql = _orden_sql_detalle_pgp(orden_limpio)
 
     query = f"""
         SELECT
@@ -1280,10 +1304,7 @@ def _pgp_detalle_sanitas(
             NVL(t.total, 0) AS total
         FROM tmpbi1 t
         WHERE {where_sql}
-        ORDER BY
-            t.fecha ASC,
-            t.codempresa ASC,
-            t.identificacion ASC
+        ORDER BY {order_by_sql}
     """
     _configurar_cursor_pgp(cur)
     cur.execute(query, params)
@@ -1443,11 +1464,13 @@ def obtener_detalle_pacientes_pgp_por_nota(
     codserv: str = Query(""),
     agrupador: str = Query("ALL"),
     dx1: str = Query(""),
+    orden_total: str = Query("default"),
     user=Depends(get_current_user),
 ):
     anio_actual = date.today().year
     f_ini = fecha_inicio or f"{anio_actual}-01-01"
     f_fin = fecha_fin or f"{anio_actual}-12-31"
+    orden_limpio = _normalizar_orden_total_pgp(orden_total)
 
     conn = get_connection()
     cur = conn.cursor()
@@ -1460,6 +1483,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
                 "fecha_inicio": f_ini,
                 "fecha_fin": f_fin,
                 "total_registros": 0,
+                "orden_total": orden_limpio,
                 "data": [],
             }
         if eps_info["eps_key"] == "SANITAS":
@@ -1473,6 +1497,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
                 agrupappal,
                 codserv,
                 "detalle",
+                orden_limpio,
             )
             cached = _pgp_cache_get("detalle", cache_key)
             if cached is not None:
@@ -1489,6 +1514,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
                 dx1,
                 agrupappal,
                 codserv,
+                orden_limpio,
             )
             payload = {
                 "configurado": True,
@@ -1496,6 +1522,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
                 "fecha_inicio": f_ini,
                 "fecha_fin": f_fin,
                 "total_registros": len(registros),
+                "orden_total": orden_limpio,
                 "data": registros,
             }
             _pgp_cache_set("detalle", cache_key, payload)
@@ -1506,6 +1533,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
             "fecha_inicio": f_ini,
             "fecha_fin": f_fin,
             "total_registros": 0,
+            "orden_total": orden_limpio,
             "data": [],
         }
     except HTTPException:
@@ -1513,6 +1541,371 @@ def obtener_detalle_pacientes_pgp_por_nota(
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error consultando detalle de pacientes PGP: {str(e)}")
+    finally:
+        cur.close()
+        conn.close()
+
+
+_MES_NUM_COMPARATIVO = {
+    "01": "Enero",
+    "02": "Febrero",
+    "03": "Marzo",
+    "04": "Abril",
+    "05": "Mayo",
+    "06": "Junio",
+    "07": "Julio",
+    "08": "Agosto",
+    "09": "Septiembre",
+    "10": "Octubre",
+    "11": "Noviembre",
+    "12": "Diciembre",
+}
+
+
+def normalizar_nombre_agrupador(texto: str) -> str:
+    if not texto:
+        return ""
+    sin_tildes = "".join(
+        c
+        for c in unicodedata.normalize("NFD", str(texto).upper().strip())
+        if unicodedata.category(c) != "Mn"
+    )
+    sin_puntuacion = re.sub(r"[,;:\-\(\)\/\.]+", " ", sin_tildes)
+    return re.sub(r"\s+", " ", sin_puntuacion).strip()
+
+
+def _es_estado_cotizaciones(estado: Optional[str]) -> bool:
+    if not estado:
+        return False
+    return estado.strip().upper() in ("COTIZACIONES", "CONTRATACION")
+
+
+def _costo_mensual_detalle_nt(poblacion: int, frecuencia_anual: float, costo_medio_evento: float) -> float:
+    eventos_anio = frecuencia_anual * poblacion
+    eventos_mes = eventos_anio / 12.0
+    return eventos_mes * costo_medio_evento
+
+
+def _techos_agrupadores_desde_nota(nota: dict) -> dict[str, dict]:
+    poblacion = int(nota.get("poblacion") or 0)
+    techos: dict[str, dict] = {}
+    for agr in nota.get("agrupadores", []):
+        nombre = str(agr.get("nombre_agrupador") or "").strip()
+        clave = normalizar_nombre_agrupador(nombre)
+        if not clave:
+            continue
+        pactado = 0.0
+        cotiz = 0.0
+        for det in agr.get("detalles", []):
+            costo = _costo_mensual_detalle_nt(
+                poblacion,
+                float(det.get("frecuencia_anual") or 0),
+                float(det.get("costo_medio_evento") or 0),
+            )
+            if _es_estado_cotizaciones(det.get("estado_contratacion")):
+                cotiz += costo
+            else:
+                pactado += costo
+        if clave in techos:
+            techos[clave]["costo_mensual_pactado"] += pactado
+            techos[clave]["cotizaciones_pendientes"] += cotiz
+        else:
+            techos[clave] = {
+                "clave": clave,
+                "agrupador_nt": nombre,
+                "costo_mensual_pactado": pactado,
+                "cotizaciones_pendientes": cotiz,
+            }
+    return techos
+
+
+def _where_sql_comparativo_pgp(f_ini: str, f_fin: str, codempresa: str) -> tuple[str, dict]:
+    condiciones = [
+        "t.tarifa = 'DN'",
+        "(t.fuente <> 'AC' OR t.fuente IS NULL)",
+        _condicion_fecha_pgp(),
+    ]
+    params: dict = {"fecha_inicio": f_ini, "fecha_fin": f_fin}
+    if codempresa in ("10243", "10244"):
+        condiciones.append("t.codempresa = :codempresa")
+        params["codempresa"] = codempresa
+    else:
+        condiciones.append("t.codempresa IN ('10243', '10244')")
+    return " AND ".join(condiciones), params
+
+
+def _pgp_comparativo_cache_key(id_nota: int, f_ini: str, f_fin: str, codempresa: str) -> str:
+    return f"comparativo_v2|{id_nota}|{f_ini}|{f_fin}|{codempresa}"
+
+
+def _estado_mes_comparativo(pactado: float, real: float) -> str:
+    if pactado <= 0 and real > 0:
+        return "SIN_TECHO"
+    if pactado <= 0:
+        return "SIN_DATOS"
+    pct = (real / pactado) * 100.0
+    if pct > 100:
+        return "CRITICA"
+    if pct >= 85:
+        return "PREVENTIVA"
+    return "OK"
+
+
+def construir_comparativo_pgp(
+    nota: dict,
+    filas_tmpbi: list[tuple],
+    anio: int,
+) -> dict:
+    techos = _techos_agrupadores_desde_nota(nota)
+
+    real_por_clave: dict[str, dict] = {}
+    etiqueta_bd: dict[str, str] = {}
+    for agrupappal_raw, periodo_mes, total_real, pacientes, registros in filas_tmpbi:
+        etiqueta = str(agrupappal_raw or "SIN AGRUPADOR PRINCIPAL").strip()
+        clave = normalizar_nombre_agrupador(etiqueta) or "SIN AGRUPADOR PRINCIPAL"
+        if clave not in real_por_clave:
+            real_por_clave[clave] = {}
+            etiqueta_bd[clave] = etiqueta
+        elif etiqueta and len(etiqueta) > len(etiqueta_bd.get(clave, "")):
+            etiqueta_bd[clave] = etiqueta
+        mes_key = str(periodo_mes or "")[-2:] if periodo_mes else ""
+        if len(mes_key) != 2:
+            continue
+        prev = real_por_clave[clave].get(
+            mes_key, {"real": 0.0, "pacientes": 0, "registros": 0}
+        )
+        real_por_clave[clave][mes_key] = {
+            "real": prev["real"] + float(total_real or 0),
+            "pacientes": prev["pacientes"] + int(pacientes or 0),
+            "registros": prev["registros"] + int(registros or 0),
+        }
+
+    todas_claves = set(techos.keys()) | set(real_por_clave.keys())
+    comparativo_items: list[dict] = []
+    alertas: list[dict] = []
+    alerta_id = 0
+
+    techo_mensual_total = sum(t["costo_mensual_pactado"] for t in techos.values())
+    ejecutado_anual_total = 0.0
+
+    for clave in sorted(todas_claves, key=lambda k: techos.get(k, {}).get("agrupador_nt", k)):
+        techo_nt = techos.get(clave)
+        sin_techo_nt = techo_nt is None
+        pactado_mensual = float(techo_nt["costo_mensual_pactado"]) if techo_nt else 0.0
+        cotizaciones = float(techo_nt["cotizaciones_pendientes"]) if techo_nt else 0.0
+        agrupador_nt = techo_nt["agrupador_nt"] if techo_nt else (etiqueta_bd.get(clave) or clave)
+        agrupappal_bd = etiqueta_bd.get(clave) or agrupador_nt
+
+        meses: dict = {}
+        total_anual_real = 0.0
+        for mk in [f"{m:02d}" for m in range(1, 13)]:
+            cell = (real_por_clave.get(clave) or {}).get(mk, {})
+            real = float(cell.get("real", 0))
+            pacientes = int(cell.get("pacientes", 0))
+            registros = int(cell.get("registros", 0))
+            total_anual_real += real
+            diferencia = real - pactado_mensual
+            porcentaje = (real / pactado_mensual * 100.0) if pactado_mensual > 0 else (100.0 if real > 0 else 0.0)
+            estado = _estado_mes_comparativo(pactado_mensual, real)
+            meses[mk] = {
+                "real": real,
+                "pactado": pactado_mensual,
+                "diferencia": diferencia,
+                "porcentaje": round(porcentaje, 2),
+                "estado": estado,
+                "pacientes": pacientes,
+                "registros": registros,
+            }
+
+            if real <= 0:
+                continue
+
+            nombre_mes = _MES_NUM_COMPARATIVO.get(mk, mk)
+            pactado_fmt = f"{round(pactado_mensual):,}".replace(",", ".")
+            real_fmt = f"{round(real):,}".replace(",", ".")
+            diff_fmt = f"{round(abs(diferencia)):,}".replace(",", ".")
+            pct_fmt = f"{porcentaje:.1f}"
+
+            if estado == "CRITICA":
+                alerta_id += 1
+                alertas.append({
+                    "id": alerta_id,
+                    "severidad": "CRITICA",
+                    "mes": mk,
+                    "anio": anio,
+                    "nombre_mes": nombre_mes,
+                    "agrupador": agrupador_nt,
+                    "agrupappal_bd": agrupappal_bd,
+                    "clave": clave,
+                    "pactado": pactado_mensual,
+                    "real": real,
+                    "diferencia": diferencia,
+                    "porcentaje": round(porcentaje, 2),
+                    "mensaje": (
+                        f"El costo total pactado de {agrupador_nt} por mes es $ {pactado_fmt} "
+                        f"y en {nombre_mes} según la base de datos fueron $ {real_fmt} "
+                        f"(+$ {diff_fmt} · {pct_fmt}% de ejecución)."
+                    ),
+                })
+            elif estado == "SIN_TECHO":
+                alerta_id += 1
+                alertas.append({
+                    "id": alerta_id,
+                    "severidad": "SIN_CONTRATO",
+                    "mes": mk,
+                    "anio": anio,
+                    "nombre_mes": nombre_mes,
+                    "agrupador": agrupador_nt,
+                    "agrupappal_bd": agrupappal_bd,
+                    "clave": clave,
+                    "pactado": 0,
+                    "real": real,
+                    "diferencia": real,
+                    "porcentaje": 100.0,
+                    "mensaje": (
+                        f"Se registró consumo de $ {real_fmt} en {nombre_mes} para {agrupador_nt}, "
+                        f"pero este agrupador no tiene techo mensual asignado en la Nota Técnica."
+                    ),
+                })
+            elif estado == "PREVENTIVA":
+                alerta_id += 1
+                alertas.append({
+                    "id": alerta_id,
+                    "severidad": "PREVENTIVA",
+                    "mes": mk,
+                    "anio": anio,
+                    "nombre_mes": nombre_mes,
+                    "agrupador": agrupador_nt,
+                    "agrupappal_bd": agrupappal_bd,
+                    "clave": clave,
+                    "pactado": pactado_mensual,
+                    "real": real,
+                    "diferencia": diferencia,
+                    "porcentaje": round(porcentaje, 2),
+                    "mensaje": (
+                        f"Alerta preventiva: {agrupador_nt} alcanzó el {pct_fmt}% de su techo mensual "
+                        f"($ {real_fmt} de $ {pactado_fmt}) en {nombre_mes}."
+                    ),
+                })
+
+        ejecutado_anual_total += total_anual_real
+        comparativo_items.append({
+            "clave": clave,
+            "agrupador_nt": agrupador_nt,
+            "agrupappal_bd": agrupappal_bd,
+            "sin_techo_nt": sin_techo_nt,
+            "costo_mensual_pactado": pactado_mensual,
+            "cotizaciones_pendientes": cotizaciones,
+            "total_anual_real": total_anual_real,
+            "meses": meses,
+        })
+
+    comparativo_items.sort(key=lambda x: x["total_anual_real"], reverse=True)
+
+    orden_sev = {"CRITICA": 0, "SIN_CONTRATO": 1, "PREVENTIVA": 2}
+    alertas.sort(
+        key=lambda a: (
+            orden_sev.get(a["severidad"], 9),
+            -(a.get("diferencia") or 0) if a["severidad"] == "CRITICA" else 0,
+            a.get("mes") or "",
+        )
+    )
+
+    techo_anual_total = techo_mensual_total * 12
+    desviacion_anual = ejecutado_anual_total - techo_anual_total
+    total_criticas = sum(1 for a in alertas if a["severidad"] == "CRITICA")
+    total_preventivas = sum(1 for a in alertas if a["severidad"] == "PREVENTIVA")
+
+    return {
+        "anio": anio,
+        "resumen_anual": {
+            "techo_mensual_total": techo_mensual_total,
+            "techo_anual_total": techo_anual_total,
+            "ejecutado_anual_total": ejecutado_anual_total,
+            "desviacion_anual": desviacion_anual,
+            "total_alertas_criticas": total_criticas,
+            "total_alertas_preventivas": total_preventivas,
+        },
+        "comparativo_items": comparativo_items,
+        "alertas": alertas,
+    }
+
+
+@app.get("/api/notas-tecnicas/{id_nota}/pgp-comparativo")
+def obtener_comparativo_pgp_por_nota(
+    id_nota: int,
+    anio: int = Query(2026),
+    fecha_inicio: Optional[str] = Query(None),
+    fecha_fin: Optional[str] = Query(None),
+    codempresa: str = Query("ALL"),
+    user=Depends(get_current_user),
+):
+    f_ini = fecha_inicio or f"{anio}-01-01"
+    f_fin = fecha_fin or f"{anio}-12-31"
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        eps_info = obtener_config_eps_nota(cur, id_nota)
+        if not eps_info["configurado"]:
+            return {
+                "configurado": False,
+                "contratante": eps_info["contratante"],
+                "fecha_inicio": f_ini,
+                "fecha_fin": f_fin,
+                "resumen_anual": {
+                    "techo_mensual_total": 0,
+                    "techo_anual_total": 0,
+                    "ejecutado_anual_total": 0,
+                    "desviacion_anual": 0,
+                    "total_alertas_criticas": 0,
+                    "total_alertas_preventivas": 0,
+                },
+                "comparativo_items": [],
+                "alertas": [],
+            }
+
+        cache_key = _pgp_comparativo_cache_key(id_nota, f_ini, f_fin, codempresa)
+        cached = _pgp_cache_get("comparativo", cache_key)
+        if cached is not None:
+            return cached
+
+        nota = obtener_nota_completa(id_nota)
+        where_sql, params = _where_sql_comparativo_pgp(f_ini, f_fin, codempresa)
+        _configurar_cursor_pgp(cur)
+        cur.execute(
+            f"""
+            SELECT
+                COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL') AS agrupappal,
+                TO_CHAR(t.fecha, 'YYYY-MM') AS periodo_mes,
+                SUM(NVL(t.total, 0)) AS total_real,
+                COUNT(DISTINCT t.identificacion) AS pacientes_unicos,
+                COUNT(*) AS registros
+            FROM tmpbi1 t
+            WHERE {where_sql}
+            GROUP BY
+                COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL'),
+                TO_CHAR(t.fecha, 'YYYY-MM')
+            ORDER BY 1, 2
+            """,
+            params,
+        )
+        filas = cur.fetchall()
+        comparativo = construir_comparativo_pgp(nota, filas, anio)
+        payload = {
+            "configurado": True,
+            "contratante": eps_info["contratante"],
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            **comparativo,
+        }
+        _pgp_cache_set("comparativo", cache_key, payload)
+        return payload
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Error generando comparativo PGP: {str(e)}")
     finally:
         cur.close()
         conn.close()
