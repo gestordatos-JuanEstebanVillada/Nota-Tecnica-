@@ -658,6 +658,56 @@ class PgpTmpbi1RamStore:
         """
         return [row[0] for row in self._execute(sql, params) if row and row[0]]
 
+    def query_servicios_con_datos(
+        self, mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv,
+    ) -> list[str]:
+        years = self._years_for_range(f_ini, f_fin)
+        where_sql, params, vacio = self._build_where(
+            f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv, mapa_cie10,
+            servicio="", anios=years,
+        )
+        if vacio:
+            return []
+        sql = f"""
+            SELECT DISTINCT TRIM(servicio) AS val FROM pgp_tmpbi1_ram
+            WHERE {where_sql} AND servicio IS NOT NULL AND TRIM(servicio) <> ''
+            ORDER BY val ASC
+        """
+        return [row[0] for row in self._execute(sql, params) if row and row[0]]
+
+    def query_catalogo_cups_servicios(
+        self, mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal,
+    ) -> list[dict]:
+        years = self._years_for_range(f_ini, f_fin)
+        where_sql, params, vacio = self._build_where(
+            f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, "", mapa_cie10,
+            aplicar_filtro_codserv=False, servicio="", anios=years,
+        )
+        if vacio:
+            return []
+        sql = f"""
+            SELECT DISTINCT TRIM(codserv) AS cod, TRIM(servicio) AS srv FROM pgp_tmpbi1_ram
+            WHERE {where_sql}
+              AND codserv IS NOT NULL AND TRIM(codserv) <> ''
+              AND servicio IS NOT NULL AND TRIM(servicio) <> ''
+            ORDER BY cod ASC, srv ASC
+        """
+        catalogo = []
+        vistos: set[tuple[str, str]] = set()
+        for row in self._execute(sql, params):
+            if not row or not row[0] or not row[1]:
+                continue
+            cod = str(row[0]).strip()
+            srv = str(row[1]).strip()
+            if not cod or not srv:
+                continue
+            par = (cod, srv)
+            if par in vistos:
+                continue
+            vistos.add(par)
+            catalogo.append({"codserv": cod, "servicio": srv})
+        return catalogo
+
     def query_comparativo_filas(self, f_ini, f_fin, codempresa: str) -> list:
         years = self._years_for_range(f_ini, f_fin)
         condiciones = [

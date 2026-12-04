@@ -906,6 +906,117 @@ def obtener_agrupappales_con_datos_pgp(
     return [row[0] for row in cur.fetchall() if row and row[0]]
 
 
+def obtener_servicios_con_datos_pgp(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str = "ALL",
+    agrupador: str = "ALL",
+    dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
+) -> list[str]:
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
+        servicio="",
+    )
+    if vacio:
+        return []
+
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_servicios_con_datos(
+            mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv
+        )
+
+    _configurar_cursor_pgp(cur)
+    cur.execute(
+        f"""
+        SELECT /*+ PARALLEL(t, 4) */ TRIM(t.servicio) AS val
+        FROM tmpbi1 t
+        WHERE {where_sql}
+          AND t.servicio IS NOT NULL
+          AND TRIM(t.servicio) IS NOT NULL
+        GROUP BY TRIM(t.servicio)
+        HAVING COUNT(*) > 0
+        ORDER BY TRIM(t.servicio) ASC
+        """,
+        params,
+    )
+    return [row[0] for row in cur.fetchall() if row and row[0]]
+
+
+def obtener_catalogo_cups_servicios_pgp(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str = "ALL",
+    agrupador: str = "ALL",
+    dx1: str = "",
+    agrupappal: str = "ALL",
+) -> list[dict]:
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        "",
+        mapa_cie10,
+        servicio="",
+        aplicar_filtro_codserv=False,
+    )
+    if vacio:
+        return []
+
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_catalogo_cups_servicios(
+            mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal
+        )
+
+    _configurar_cursor_pgp(cur)
+    cur.execute(
+        f"""
+        SELECT /*+ PARALLEL(t, 4) */ TRIM(t.codserv) AS cod, TRIM(t.servicio) AS srv
+        FROM tmpbi1 t
+        WHERE {where_sql}
+          AND t.codserv IS NOT NULL
+          AND TRIM(t.codserv) IS NOT NULL
+          AND t.servicio IS NOT NULL
+          AND TRIM(t.servicio) IS NOT NULL
+        GROUP BY TRIM(t.codserv), TRIM(t.servicio)
+        ORDER BY TRIM(t.codserv) ASC, TRIM(t.servicio) ASC
+        """,
+        params,
+    )
+    pares_unicos: set[tuple[str, str]] = set()
+    catalogo: list[dict] = []
+    for row in cur.fetchall():
+        if not row or not row[0] or not row[1]:
+            continue
+        cod = str(row[0]).strip()
+        srv = str(row[1]).strip()
+        if not cod or not srv:
+            continue
+        par = (cod, srv)
+        if par in pares_unicos:
+            continue
+        pares_unicos.add(par)
+        catalogo.append({"codserv": cod, "servicio": srv})
+    return catalogo
+
+
 def _pgp_cache_key(
     id_nota: int,
     f_ini: str,
@@ -991,6 +1102,12 @@ def _pgp_warm_resumen_cache(
     lista_agrupappales = obtener_agrupappales_con_datos_pgp(
         cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", ""
     )
+    lista_servicios = obtener_servicios_con_datos_pgp(
+        cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", ""
+    )
+    catalogo_cups_servicios = obtener_catalogo_cups_servicios_pgp(
+        cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL"
+    )
     lista_agrupadores = list(mapa_cie10.get("agrupadores_ordenados", []))
     filas, pacientes_unicos = _pgp_resumen_sanitas(
         cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", ""
@@ -1005,7 +1122,10 @@ def _pgp_warm_resumen_cache(
         "fecha_fin": f_fin,
         "agrupadores": lista_agrupadores,
         "agrupappales": lista_agrupappales,
+        "servicios": lista_servicios,
+        "catalogo_cups_servicios": catalogo_cups_servicios,
         "pacientes_unicos_rango": pacientes_unicos,
+        "valor_total_pgp": _valor_total_pgp_desde_filas_resumen(filas),
         "por_agrupador": [],
         "ranking_agrupappal": ranking_agrupappal,
         "data": filas,
@@ -1393,6 +1513,13 @@ def _pivot_resumen_pgp_python(rows_agregadas) -> list:
 
     filas.sort(key=lambda r: (str(r["codempresa"]), 0 if r["metrica"] == "Pacientes" else 1))
     return filas
+
+
+def _valor_total_pgp_desde_filas_resumen(filas: list) -> float:
+    return round(
+        sum(float(r.get("acumulado") or 0) for r in filas if r.get("metrica") == "Total"),
+        2,
+    )
 
 
 def _pgp_resumen_sanitas(
@@ -1958,8 +2085,11 @@ def obtener_resumen_mensual_pgp_por_nota(
                 "fecha_fin": f_fin,
                 "agrupadores": [],
                 "agrupappales": [],
+                "servicios": [],
+                "catalogo_cups_servicios": [],
                 "por_agrupador": [],
                 "ranking_agrupappal": [],
+                "valor_total_pgp": 0,
                 "data": [],
             }
         if eps_info["eps_key"] == "SANITAS":
@@ -1991,6 +2121,27 @@ def obtener_resumen_mensual_pgp_por_nota(
                 agrupappal,
                 codserv,
                 servicio_limpio,
+            )
+            lista_servicios = obtener_servicios_con_datos_pgp(
+                cur,
+                mapa_cie10,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
+                codserv,
+            )
+            catalogo_cups_servicios = obtener_catalogo_cups_servicios_pgp(
+                cur,
+                mapa_cie10,
+                f_ini,
+                f_fin,
+                codempresa,
+                agrupador,
+                dx1,
+                agrupappal,
             )
             lista_agrupadores = list(mapa_cie10.get("agrupadores_ordenados", []))
             filas, pacientes_unicos = _pgp_resumen_sanitas(
@@ -2024,7 +2175,10 @@ def obtener_resumen_mensual_pgp_por_nota(
                 "fecha_fin": f_fin,
                 "agrupadores": lista_agrupadores,
                 "agrupappales": lista_agrupappales,
+                "servicios": lista_servicios,
+                "catalogo_cups_servicios": catalogo_cups_servicios,
                 "pacientes_unicos_rango": pacientes_unicos,
+                "valor_total_pgp": _valor_total_pgp_desde_filas_resumen(filas),
                 "por_agrupador": [],
                 "ranking_agrupappal": ranking_agrupappal,
                 "data": filas,
@@ -2038,8 +2192,11 @@ def obtener_resumen_mensual_pgp_por_nota(
             "fecha_fin": f_fin,
             "agrupadores": [],
             "agrupappales": [],
+            "servicios": [],
+            "catalogo_cups_servicios": [],
             "por_agrupador": [],
             "ranking_agrupappal": [],
+            "valor_total_pgp": 0,
             "data": [],
         }
     except HTTPException:

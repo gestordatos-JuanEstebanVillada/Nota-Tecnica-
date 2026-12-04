@@ -20,9 +20,13 @@ import { DESTINOS_APP } from "./data/documentacionData";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 
+const AUTH_TOKEN_KEY = "nt_token";
+const AUTH_USER_KEY = "nt_user";
+const LEGACY_AUTH_LOCAL_KEYS = ["nt_token", "nt_user", "token", "usuario", "pgp_token", "pgp_user"];
+
 function readStoredToken() {
   try {
-    const raw = localStorage.getItem("nt_token");
+    const raw = sessionStorage.getItem(AUTH_TOKEN_KEY);
     if (!raw || raw === "null" || raw === "undefined") return "";
     return raw;
   } catch {
@@ -32,11 +36,11 @@ function readStoredToken() {
 
 function readStoredUser() {
   try {
-    const raw = localStorage.getItem("nt_user");
+    const raw = sessionStorage.getItem(AUTH_USER_KEY);
     if (!raw || raw === "null" || raw === "undefined") return null;
     return JSON.parse(raw);
   } catch {
-    localStorage.removeItem("nt_user");
+    sessionStorage.removeItem(AUTH_USER_KEY);
     return null;
   }
 }
@@ -56,6 +60,83 @@ async function parseApiResponse(res) {
     }
   }
   return { ok: res.ok, data: null, raw, parseError: null };
+}
+
+const PATRON_FECHA_PGP = /^\d{4}-\d{2}-\d{2}$/;
+
+function esFechaPgpValida(fecha) {
+  return PATRON_FECHA_PGP.test(String(fecha || ""));
+}
+
+function normalizarTextoBusquedaPgp(texto) {
+  return String(texto || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function cupsRelacionadosServicioPgp(catalogo, servicioElegido) {
+  const q = String(servicioElegido || "").trim().toUpperCase();
+  if (!q || !Array.isArray(catalogo)) return [];
+  return [
+    ...new Set(
+      catalogo
+        .filter((item) => String(item.servicio || "").trim().toUpperCase() === q)
+        .map((item) => String(item.codserv || "").trim())
+        .filter(Boolean)
+    ),
+  ];
+}
+
+function resolverServicioDesdeCodservPgp(catalogo, valorCodserv) {
+  const codigoLimpio = String(valorCodserv || "").trim().toUpperCase();
+  if (!codigoLimpio || !Array.isArray(catalogo)) return { servicio: "", vinculo: null };
+  const exacta = catalogo.find(
+    (item) => String(item.codserv || "").trim().toUpperCase() === codigoLimpio
+  );
+  if (exacta) return { servicio: exacta.servicio, vinculo: "cups" };
+  const porPrefijo = catalogo.filter((item) =>
+    String(item.codserv || "")
+      .trim()
+      .toUpperCase()
+      .startsWith(codigoLimpio)
+  );
+  const serviciosUnicos = [...new Set(porPrefijo.map((item) => item.servicio))];
+  if (serviciosUnicos.length === 1) return { servicio: serviciosUnicos[0], vinculo: "cups" };
+  return { servicio: "", vinculo: null };
+}
+
+function resolverCodservConsultaApiPgp(vinculo, servicio, codservVisual, catalogo) {
+  const serv = String(servicio || "").trim();
+  if (vinculo === "servicio" && serv) {
+    const cups = cupsRelacionadosServicioPgp(catalogo, serv);
+    return cups.length === 1 ? cups[0] : "";
+  }
+  return String(codservVisual || "").trim();
+}
+
+function claveFiltrosPgpFromValues({
+  notaId,
+  fechaInicio,
+  fechaFin,
+  empresa,
+  agrupadorPrincipal,
+  codserv,
+  servicio,
+  agrupador,
+  dx1,
+}) {
+  return JSON.stringify({
+    notaId,
+    fechaInicio,
+    fechaFin,
+    empresa: empresa || "ALL",
+    agrupadorPrincipal: agrupadorPrincipal || "ALL",
+    codserv: (codserv || "").trim(),
+    servicio: (servicio || "").trim(),
+    agrupador: agrupador || "ALL",
+    dx1: (dx1 || "").trim(),
+  });
 }
 
 function mensajeErrorHttp(res, raw, data) {
@@ -441,6 +522,57 @@ function CustomTooltipValorPgp({ active, payload, techoMensual = 0 }) {
   );
 }
 
+function IconChevronDownCompSrv({ open }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 20 20"
+      fill="currentColor"
+      aria-hidden="true"
+      className={`w-4 h-4 shrink-0 transition-transform duration-200 ease-out ${
+        open ? "rotate-180 text-[#D81B60]" : "text-slate-400"
+      }`}
+    >
+      <path
+        fillRule="evenodd"
+        d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+        clipRule="evenodd"
+      />
+    </svg>
+  );
+}
+
+function CompSrvAnimatedDropdownPanel({ open, className = "", children }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setVisible(false);
+      return undefined;
+    }
+    setVisible(false);
+    let innerId;
+    const outerId = requestAnimationFrame(() => {
+      innerId = requestAnimationFrame(() => setVisible(true));
+    });
+    return () => {
+      cancelAnimationFrame(outerId);
+      if (innerId !== undefined) cancelAnimationFrame(innerId);
+    };
+  }, [open]);
+  if (!open) return null;
+  return (
+    <div
+      className={`absolute left-0 mt-1.5 bg-white rounded-xl border border-[#F2C6D4] shadow-lg py-1 z-40 transition-all duration-150 origin-top ${
+        visible
+          ? "opacity-100 translate-y-0 scale-100"
+          : "opacity-0 -translate-y-1 scale-[0.98] pointer-events-none"
+      } ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
 export default function App() {
   const [token, setToken] = useState(readStoredToken);
   const [user, setUser] = useState(readStoredUser);
@@ -470,10 +602,27 @@ export default function App() {
   const [modalObs, setModalObs] = useState(null);
 
   const [vistaActiva, setVistaActiva] = useState("NOTA_TECNICA");
+  const [sidebarColapsado, setSidebarColapsado] = useState(() => {
+    try {
+      return localStorage.getItem("pgp_sidebar_colapsado") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [sidebarMovilAbierto, setSidebarMovilAbierto] = useState(false);
   const [modoGuiaActivo, setModoGuiaActivo] = useState(false);
   const [menuGuiaOpen, setMenuGuiaOpen] = useState(false);
   const menuGuiaRef = useRef(null);
+  const importExcelInputRef = useRef(null);
   const [rutaActual, setRutaActual] = useState(() => window.location.pathname);
+
+  useEffect(() => {
+    try {
+      LEGACY_AUTH_LOCAL_KEYS.forEach((k) => localStorage.removeItem(k));
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   useEffect(() => {
     const manejarPopState = () => setRutaActual(window.location.pathname);
@@ -504,14 +653,18 @@ export default function App() {
   const [pgpOrdenTotal, setPgpOrdenTotal] = useState("default");
   const pgpDetalleRequestIdRef = useRef(0);
   const pgpClientCacheRef = useRef(new Map());
+  const ultimaClaveFiltrosPgpRef = useRef("");
+  const pgpDebounceFiltrosTextoRef = useRef(null);
   const PGP_CLIENT_CACHE_TTL_MS = 10 * 60 * 1000;
   const [pgpConfigurado, setPgpConfigurado] = useState(true);
   const [pgpCodEmpresa, setPgpCodEmpresa] = useState("ALL");
   const [pgpAgrupappal, setPgpAgrupappal] = useState("ALL");
   const [pgpCodservInput, setPgpCodservInput] = useState("");
   const [pgpServicio, setPgpServicio] = useState("");
-  const [sugerenciasServicio, setSugerenciasServicio] = useState([]);
-  const [loadingSugerenciasServicio, setLoadingSugerenciasServicio] = useState(false);
+  const [opcionesServicio, setOpcionesServicio] = useState([]);
+  const [catalogoCupsServicios, setCatalogoCupsServicios] = useState([]);
+  const [vinculoServicioOrigen, setVinculoServicioOrigen] = useState(null);
+  const [busquedaServicioPgp, setBusquedaServicioPgp] = useState("");
   const [dropdownServicioOpen, setDropdownServicioOpen] = useState(false);
   const dropdownServicioRef = useRef(null);
   const [opcionesAgrupappal, setOpcionesAgrupappal] = useState([]);
@@ -527,9 +680,10 @@ export default function App() {
   const [busquedaAgrupador, setBusquedaAgrupador] = useState("");
   const dropdownEmpresaRef = useRef(null);
   const dropdownAgrupadorRef = useRef(null);
-  const [mostrarGraficasPgp, setMostrarGraficasPgp] = useState(true);
+  const [mostrarGraficasPgp, setMostrarGraficasPgp] = useState(false);
   const [rankingAgrupappalPgp, setRankingAgrupappalPgp] = useState([]);
-  const [mostrarGraficaAgrupadores, setMostrarGraficaAgrupadores] = useState(true);
+  const [mostrarGraficaAgrupadores, setMostrarGraficaAgrupadores] = useState(false);
+  const [valorTotalPgpRango, setValorTotalPgpRango] = useState(null);
   const [pgpMedOncologicos, setPgpMedOncologicos] = useState([]);
   const [loadingMedOncologicos, setLoadingMedOncologicos] = useState(false);
   const [mostrarGraficaMedOncologicos, setMostrarGraficaMedOncologicos] = useState(false);
@@ -559,8 +713,8 @@ export default function App() {
   const [dropdownCompEstadoOpen, setDropdownCompEstadoOpen] = useState(false);
   const dropdownCompEstadoRef = useRef(null);
   const [subVistaComparativo, setSubVistaComparativo] = useState("DETALLE");
-  const [mostrarKpisComparativo, setMostrarKpisComparativo] = useState(true);
-  const [mostrarGraficaComparativo, setMostrarGraficaComparativo] = useState(true);
+  const [mostrarKpisComparativo, setMostrarKpisComparativo] = useState(false);
+  const [mostrarGraficaComparativo, setMostrarGraficaComparativo] = useState(false);
   const [drawerAlertasOpen, setDrawerAlertasOpen] = useState(false);
   const [drawerAlertasAlcance, setDrawerAlertasAlcance] = useState("MES");
   const [drawerAlertasSeveridad, setDrawerAlertasSeveridad] = useState("TODAS");
@@ -571,7 +725,6 @@ export default function App() {
   const [compSrvAnio, setCompSrvAnio] = useState(() => new Date().getFullYear());
   const [compSrvCodEmpresa, setCompSrvCodEmpresa] = useState("ALL");
   const [compSrvMesFiltro, setCompSrvMesFiltro] = useState("ALL");
-  const [compSrvAgrupadorNt, setCompSrvAgrupadorNt] = useState("ALL");
   const [compSrvFiltroEstado, setCompSrvFiltroEstado] = useState("ALL");
   const [ordenEjecutadoServicios, setOrdenEjecutadoServicios] = useState("default");
   const [compSrvBusqueda, setCompSrvBusqueda] = useState("");
@@ -582,11 +735,8 @@ export default function App() {
   const dropdownCompSrvEmpresaRef = useRef(null);
   const [dropdownCompSrvEstadoOpen, setDropdownCompSrvEstadoOpen] = useState(false);
   const dropdownCompSrvEstadoRef = useRef(null);
-  const [dropdownCompSrvAgrupadorOpen, setDropdownCompSrvAgrupadorOpen] = useState(false);
-  const [busquedaCompSrvAgrupador, setBusquedaCompSrvAgrupador] = useState("");
-  const dropdownCompSrvAgrupadorRef = useRef(null);
   const [subVistaComparativoServicios, setSubVistaComparativoServicios] = useState("DETALLE");
-  const [mostrarGraficaCompServ, setMostrarGraficaCompServ] = useState(true);
+  const [mostrarGraficaCompServ, setMostrarGraficaCompServ] = useState(false);
   const compSrvMesAutoRef = useRef(false);
   const [paginaCompServicios, setPaginaCompServicios] = useState(1);
   const [listaUsuariosIntranet, setListaUsuariosIntranet] = useState([]);
@@ -642,7 +792,7 @@ export default function App() {
       if (res.status === 401) return handleLogout();
       if (!res.ok) return;
       const data = await res.json();
-      localStorage.setItem("nt_user", JSON.stringify(data));
+      sessionStorage.setItem(AUTH_USER_KEY, JSON.stringify(data));
       setUser(data);
     } catch {
       /* sesión local conservada */
@@ -948,8 +1098,12 @@ export default function App() {
   }, []);
 
   const handleLogout = () => {
-    localStorage.removeItem("nt_token");
-    localStorage.removeItem("nt_user");
+    try {
+      sessionStorage.removeItem(AUTH_TOKEN_KEY);
+      sessionStorage.removeItem(AUTH_USER_KEY);
+    } catch {
+      /* ignore */
+    }
     pgpClientCacheRef.current.clear();
     setToken("");
     setUser(null);
@@ -977,7 +1131,10 @@ export default function App() {
     setOpcionesAgrupappal([]);
     setPgpCodservInput("");
     setPgpServicio("");
-    setSugerenciasServicio([]);
+    setOpcionesServicio([]);
+    setCatalogoCupsServicios([]);
+    setVinculoServicioOrigen(null);
+    setBusquedaServicioPgp("");
     setDropdownServicioOpen(false);
     setDetalleServicioModal(null);
     setPgpAgrupador("ALL");
@@ -999,6 +1156,8 @@ export default function App() {
       dx1: "",
     });
     setPacientesUnicosRango(null);
+    setValorTotalPgpRango(null);
+    ultimaClaveFiltrosPgpRef.current = "";
   };
 
   const cargarDetalleNota = async (idNota) => {
@@ -1041,8 +1200,8 @@ export default function App() {
       }
       if (!res.ok) throw new Error(mensajeErrorHttp(res, raw, data));
       if (!data?.access_token) throw new Error("El servidor no devolvió un token de sesión.");
-      localStorage.setItem("nt_token", data.access_token);
-      localStorage.setItem("nt_user", JSON.stringify(data.user));
+      sessionStorage.setItem(AUTH_TOKEN_KEY, data.access_token);
+      sessionStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
       setToken(data.access_token);
       setUser(data.user);
     } catch (err) {
@@ -1155,8 +1314,23 @@ export default function App() {
         agrupappalAplicado = "ALL";
       }
     }
+    if (Array.isArray(data.servicios)) {
+      setOpcionesServicio(data.servicios);
+    }
+    if (Array.isArray(data.catalogo_cups_servicios)) {
+      setCatalogoCupsServicios(data.catalogo_cups_servicios);
+    }
     if (typeof data.pacientes_unicos_rango === "number") {
       setPacientesUnicosRango(data.pacientes_unicos_rango);
+    }
+    if (typeof data.valor_total_pgp === "number") {
+      setValorTotalPgpRango(data.valor_total_pgp);
+    } else {
+      const filasResumen = Array.isArray(data.data) ? data.data : [];
+      const sumaTotal = filasResumen
+        .filter((r) => r.metrica === "Total")
+        .reduce((s, r) => s + (Number(r.acumulado) || 0), 0);
+      setValorTotalPgpRango(sumaTotal);
     }
     setRankingAgrupappalPgp(Array.isArray(data.ranking_agrupappal) ? data.ranking_agrupappal : []);
     setPaginaPacientes(1);
@@ -1279,7 +1453,7 @@ export default function App() {
     fFin = pgpFechaFin,
     codEmp = pgpCodEmpresa,
     agrPpal = pgpAgrupappal,
-    codServVal = pgpCodservInput,
+    codServVal = null,
     agr = pgpAgrupador,
     dx1Val = pgpDx1Input,
     ordenTotal = pgpOrdenTotal,
@@ -1290,11 +1464,32 @@ export default function App() {
       servicioOverride !== null && servicioOverride !== undefined
         ? String(servicioOverride).trim()
         : (pgpServicio || "").trim();
+    const codservParaConsulta =
+      codServVal === null
+        ? resolverCodservConsultaApiPgp(
+            vinculoServicioOrigen,
+            servicioFiltro,
+            pgpCodservInput,
+            catalogoCupsServicios
+          )
+        : String(codServVal ?? "").trim();
     if (!idNota) {
       setCargandoPgp(false);
       setCargandoDetallePgp(false);
       return;
     }
+
+    ultimaClaveFiltrosPgpRef.current = claveFiltrosPgpFromValues({
+      notaId: idNota,
+      fechaInicio: fIni,
+      fechaFin: fFin,
+      empresa: codEmp,
+      agrupadorPrincipal: agrPpal,
+      codserv: codservParaConsulta,
+      servicio: servicioFiltro,
+      agrupador: agr,
+      dx1: dx1Val,
+    });
 
     if (pgpAbortControllerRef.current) {
       pgpAbortControllerRef.current.abort();
@@ -1309,7 +1504,7 @@ export default function App() {
       fecha_fin: fFin,
       codempresa: codEmp || "ALL",
       agrupappal: agrPpal || "ALL",
-      codserv: (codServVal || "").trim(),
+      codserv: codservParaConsulta,
       agrupador: agr || "ALL",
       dx1: (dx1Val || "").trim(),
     });
@@ -1325,7 +1520,7 @@ export default function App() {
         fechaFin: fFin,
         codEmpresa: codEmp || "ALL",
         agrupappal: agrPpal || "ALL",
-        codserv: (codServVal || "").trim(),
+        codserv: codservParaConsulta,
         servicio: servicioFiltro,
         agrupador: agr || "ALL",
         dx1: (dx1Val || "").trim(),
@@ -1358,7 +1553,7 @@ export default function App() {
       aplicarPayloadResumenPgp(
         dataResumen,
         agrPpal,
-        codServVal,
+        codservParaConsulta,
         servicioFiltro,
         agr,
         dx1Val,
@@ -1401,24 +1596,71 @@ export default function App() {
   };
 
   const cargarDatosPgpConServicio = (valorServicio) => {
-    const serv = String(valorServicio ?? pgpServicio ?? "").trim();
-    if (valorServicio !== null && valorServicio !== undefined) {
-      setPgpServicio(serv);
+    if (pgpDebounceFiltrosTextoRef.current) {
+      window.clearTimeout(pgpDebounceFiltrosTextoRef.current);
+      pgpDebounceFiltrosTextoRef.current = null;
     }
+    const serv = String(valorServicio ?? "").trim();
     setDropdownServicioOpen(false);
+    setBusquedaServicioPgp("");
     setPaginaPacientes(1);
+    if (!serv) {
+      setVinculoServicioOrigen(null);
+      setPgpServicio("");
+      setPgpCodservInput("");
+      cargarDatosPgp(
+        nota?.id_nota,
+        pgpFechaInicio,
+        pgpFechaFin,
+        pgpCodEmpresa,
+        pgpAgrupappal,
+        "",
+        pgpAgrupador,
+        pgpDx1Input,
+        pgpOrdenTotal,
+        ""
+      );
+      return;
+    }
+    const cups = cupsRelacionadosServicioPgp(catalogoCupsServicios, serv);
+    const codservApi = cups.length === 1 ? cups[0] : "";
+    const codservVisual = cups.join(", ");
+    setVinculoServicioOrigen("servicio");
+    setPgpServicio(serv);
+    setPgpCodservInput(codservVisual);
     cargarDatosPgp(
       nota?.id_nota,
       pgpFechaInicio,
       pgpFechaFin,
       pgpCodEmpresa,
       pgpAgrupappal,
-      pgpCodservInput,
+      codservApi,
       pgpAgrupador,
       pgpDx1Input,
       pgpOrdenTotal,
       serv
     );
+  };
+
+  const manejarCambioCodservPgp = (valor) => {
+    if (vinculoServicioOrigen === "servicio") return;
+    setPgpCodservInput(valor);
+    const codigoLimpio = valor.trim().toUpperCase();
+    if (codigoLimpio === "") {
+      if (vinculoServicioOrigen === "cups") {
+        setPgpServicio("");
+        setVinculoServicioOrigen(null);
+      }
+      return;
+    }
+    const { servicio, vinculo } = resolverServicioDesdeCodservPgp(catalogoCupsServicios, valor);
+    if (vinculo === "cups" && servicio) {
+      setPgpServicio(servicio);
+      setVinculoServicioOrigen("cups");
+    } else {
+      setPgpServicio("");
+      if (vinculoServicioOrigen === "cups") setVinculoServicioOrigen(null);
+    }
   };
 
   const cargarComparativoPgp = async (
@@ -1533,6 +1775,7 @@ export default function App() {
     setPgpAgrupappal(agrPpal);
     setPgpCodservInput("");
     setPgpServicio("");
+    setVinculoServicioOrigen(null);
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
     setVistaActiva("PACIENTES_PGP");
@@ -1553,6 +1796,7 @@ export default function App() {
     setPgpAgrupappal("ALL");
     setPgpCodservInput(String(item.codigo_cups));
     setPgpServicio("");
+    setVinculoServicioOrigen("cups");
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
     setVistaActiva("PACIENTES_PGP");
@@ -1573,19 +1817,104 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (token && vistaActiva === "PACIENTES_PGP" && nota?.id_nota) {
-      cargarDatosPgp(
-        nota.id_nota,
-        pgpFechaInicio,
-        pgpFechaFin,
-        pgpCodEmpresa,
-        pgpAgrupappal,
-        pgpCodservInput,
-        pgpAgrupador,
-        pgpDx1Input
-      );
+    if (vistaActiva !== "PACIENTES_PGP" || !catalogoCupsServicios.length) return;
+    if (vinculoServicioOrigen === "servicio" && pgpServicio.trim()) {
+      const cups = cupsRelacionadosServicioPgp(catalogoCupsServicios, pgpServicio);
+      const visual = cups.join(", ");
+      if (visual && visual !== pgpCodservInput) setPgpCodservInput(visual);
+      return;
     }
+    if (vinculoServicioOrigen === "servicio") return;
+    const codigo = pgpCodservInput.trim();
+    if (!codigo) return;
+    const { servicio, vinculo } = resolverServicioDesdeCodservPgp(catalogoCupsServicios, codigo);
+    if (vinculo === "cups" && servicio && servicio.trim() !== pgpServicio.trim()) {
+      setPgpServicio(servicio);
+      setVinculoServicioOrigen("cups");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogoCupsServicios, vistaActiva]);
+
+  const intentarCargaAutoFiltrosPgp = () => {
+    if (!token || vistaActiva !== "PACIENTES_PGP" || !nota?.id_nota) return;
+    if (!esFechaPgpValida(pgpFechaInicio) || !esFechaPgpValida(pgpFechaFin)) return;
+    const codservApi = resolverCodservConsultaApiPgp(
+      vinculoServicioOrigen,
+      pgpServicio,
+      pgpCodservInput,
+      catalogoCupsServicios
+    );
+    const clave = claveFiltrosPgpFromValues({
+      notaId: nota.id_nota,
+      fechaInicio: pgpFechaInicio,
+      fechaFin: pgpFechaFin,
+      empresa: pgpCodEmpresa,
+      agrupadorPrincipal: pgpAgrupappal,
+      codserv: codservApi,
+      servicio: pgpServicio,
+      agrupador: pgpAgrupador,
+      dx1: pgpDx1Input,
+    });
+    if (clave === ultimaClaveFiltrosPgpRef.current) return;
+    setPaginaPacientes(1);
+    cargarDatosPgp();
+  };
+
+  useEffect(() => {
+    if (!token || vistaActiva !== "PACIENTES_PGP" || !nota?.id_nota) return undefined;
+    if (!esFechaPgpValida(pgpFechaInicio) || !esFechaPgpValida(pgpFechaFin)) return undefined;
+    intentarCargaAutoFiltrosPgp();
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    token,
+    vistaActiva,
+    nota?.id_nota,
+    pgpFechaInicio,
+    pgpFechaFin,
+    pgpCodEmpresa,
+    pgpAgrupappal,
+    pgpAgrupador,
+  ]);
+
+  useEffect(() => {
+    if (!token || vistaActiva !== "PACIENTES_PGP" || !nota?.id_nota) return undefined;
+    if (!esFechaPgpValida(pgpFechaInicio) || !esFechaPgpValida(pgpFechaFin)) return undefined;
+
+    if (pgpDebounceFiltrosTextoRef.current) {
+      window.clearTimeout(pgpDebounceFiltrosTextoRef.current);
+    }
+    pgpDebounceFiltrosTextoRef.current = window.setTimeout(() => {
+      pgpDebounceFiltrosTextoRef.current = null;
+      intentarCargaAutoFiltrosPgp();
+    }, 300);
+
     return () => {
+      if (pgpDebounceFiltrosTextoRef.current) {
+        window.clearTimeout(pgpDebounceFiltrosTextoRef.current);
+        pgpDebounceFiltrosTextoRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    token,
+    vistaActiva,
+    nota?.id_nota,
+    pgpFechaInicio,
+    pgpFechaFin,
+    pgpCodservInput,
+    pgpServicio,
+    pgpDx1Input,
+    vinculoServicioOrigen,
+    catalogoCupsServicios,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (pgpDebounceFiltrosTextoRef.current) {
+        window.clearTimeout(pgpDebounceFiltrosTextoRef.current);
+        pgpDebounceFiltrosTextoRef.current = null;
+      }
       abortPgpRequests();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1636,9 +1965,6 @@ export default function App() {
       if (dropdownCompSrvEstadoRef.current && !dropdownCompSrvEstadoRef.current.contains(event.target)) {
         setDropdownCompSrvEstadoOpen(false);
       }
-      if (dropdownCompSrvAgrupadorRef.current && !dropdownCompSrvAgrupadorRef.current.contains(event.target)) {
-        setDropdownCompSrvAgrupadorOpen(false);
-      }
       if (menuGuiaRef.current && !menuGuiaRef.current.contains(event.target)) {
         setMenuGuiaOpen(false);
       }
@@ -1651,8 +1977,8 @@ export default function App() {
         setDropdownCompSrvMesOpen(false);
         setDropdownCompSrvEmpresaOpen(false);
         setDropdownCompSrvEstadoOpen(false);
-        setDropdownCompSrvAgrupadorOpen(false);
         setDropdownServicioOpen(false);
+        setBusquedaServicioPgp("");
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -1662,50 +1988,6 @@ export default function App() {
       document.removeEventListener("keydown", handleEscapeDropdowns);
     };
   }, []);
-
-  useEffect(() => {
-    const q = pgpServicio.trim();
-    if (!token || !nota?.id_nota || vistaActiva !== "PACIENTES_PGP") return undefined;
-
-    if (q.length < 2) {
-      setSugerenciasServicio([]);
-      setLoadingSugerenciasServicio(false);
-      return undefined;
-    }
-
-    setLoadingSugerenciasServicio(true);
-    const timer = window.setTimeout(async () => {
-      try {
-        const params = new URLSearchParams({
-          q,
-          fecha_inicio: pgpFechaInicio,
-          fecha_fin: pgpFechaFin,
-          codempresa: pgpCodEmpresa || "ALL",
-        });
-        const res = await fetch(
-          `${API_URL}/notas-tecnicas/${nota.id_nota}/pgp-servicios-sugerencias?${params.toString()}`,
-          { headers: authHeaders }
-        );
-        if (res.status === 401) {
-          handleLogout();
-          return;
-        }
-        if (!res.ok) throw new Error("Error cargando sugerencias de servicio");
-        const data = await res.json();
-        const items = Array.isArray(data?.items) ? data.items : [];
-        setSugerenciasServicio(items);
-        if (items.length > 0) setDropdownServicioOpen(true);
-      } catch (err) {
-        console.error("Error sugerencias servicio PGP:", err);
-        setSugerenciasServicio([]);
-      } finally {
-        setLoadingSugerenciasServicio(false);
-      }
-    }, 300);
-
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pgpServicio, nota?.id_nota, pgpFechaInicio, pgpFechaFin, pgpCodEmpresa, token, vistaActiva]);
 
   const handleImportExcel = async (e) => {
     const file = e.target.files?.[0];
@@ -2050,9 +2332,13 @@ export default function App() {
       typeof pacientesUnicosRango === "number"
         ? pacientesUnicosRango
         : new Set(detallePacientesPgp.map((p) => p.identificacion)).size;
-    const valorTotal = detallePacientesPgp.reduce((s, p) => s + (p.total || 0), 0);
+    const valorDesdeResumen = resumenPgp
+      .filter((r) => r.metrica === "Total")
+      .reduce((s, r) => s + (Number(r.acumulado) || 0), 0);
+    const valorTotal =
+      typeof valorTotalPgpRango === "number" ? valorTotalPgpRango : valorDesdeResumen;
     return { totalPacientesAcum, pacientesUnicos, valorTotal };
-  }, [resumenPgp, detallePacientesPgp, pacientesUnicosRango]);
+  }, [resumenPgp, detallePacientesPgp, pacientesUnicosRango, valorTotalPgpRango]);
 
   const totalesVerticalesPgp = useMemo(() => {
     const sumaPacientes = {};
@@ -2277,6 +2563,12 @@ export default function App() {
     return opcionesAgrupappal.filter((v) => v.toLowerCase().includes(q));
   }, [opcionesAgrupappal, busquedaAgrupappal]);
 
+  const serviciosFiltradosDropdown = useMemo(() => {
+    const q = normalizarTextoBusquedaPgp(busquedaServicioPgp.trim());
+    if (!q) return opcionesServicio;
+    return opcionesServicio.filter((s) => normalizarTextoBusquedaPgp(s).includes(q));
+  }, [opcionesServicio, busquedaServicioPgp]);
+
   useEffect(() => {
     if (!detalleServicioModal) return;
     const onKey = (e) => {
@@ -2286,13 +2578,24 @@ export default function App() {
     return () => document.removeEventListener("keydown", onKey);
   }, [detalleServicioModal]);
 
+  const codservConsultaPgpUi = useMemo(
+    () =>
+      resolverCodservConsultaApiPgp(
+        vinculoServicioOrigen,
+        pgpServicio,
+        pgpCodservInput,
+        catalogoCupsServicios
+      ),
+    [vinculoServicioOrigen, pgpServicio, pgpCodservInput, catalogoCupsServicios]
+  );
+
   const filtrosPgpPendientes = useMemo(
     () =>
       pgpFechaInicio !== pgpFiltrosAplicados.fechaInicio ||
       pgpFechaFin !== pgpFiltrosAplicados.fechaFin ||
       pgpCodEmpresa !== pgpFiltrosAplicados.codEmpresa ||
       pgpAgrupappal !== pgpFiltrosAplicados.agrupappal ||
-      (pgpCodservInput || "").trim() !== (pgpFiltrosAplicados.codserv || "").trim() ||
+      codservConsultaPgpUi !== (pgpFiltrosAplicados.codserv || "").trim() ||
       (pgpServicio || "").trim() !== (pgpFiltrosAplicados.servicio || "").trim() ||
       pgpAgrupador !== pgpFiltrosAplicados.agrupador ||
       (pgpDx1Input || "").trim() !== (pgpFiltrosAplicados.dx1 || "").trim(),
@@ -2301,7 +2604,7 @@ export default function App() {
       pgpFechaFin,
       pgpCodEmpresa,
       pgpAgrupappal,
-      pgpCodservInput,
+      codservConsultaPgpUi,
       pgpServicio,
       pgpAgrupador,
       pgpDx1Input,
@@ -2311,6 +2614,10 @@ export default function App() {
 
   const aplicarFiltrosPgp = () => {
     if (!nota?.id_nota) return;
+    if (pgpDebounceFiltrosTextoRef.current) {
+      window.clearTimeout(pgpDebounceFiltrosTextoRef.current);
+      pgpDebounceFiltrosTextoRef.current = null;
+    }
     setDropdownEmpresaOpen(false);
     setDropdownAgrupadorOpen(false);
     setDropdownAgrupappalOpen(false);
@@ -2322,7 +2629,7 @@ export default function App() {
       pgpFechaFin,
       pgpCodEmpresa,
       pgpAgrupappal,
-      pgpCodservInput,
+      null,
       pgpAgrupador,
       pgpDx1Input
     );
@@ -2332,7 +2639,11 @@ export default function App() {
   const tieneDx1Escrito = pgpDx1Input.trim().length > 0;
   const tieneCodservEscrito = pgpCodservInput.trim().length > 0;
   const tieneServicioEscrito = pgpServicio.trim().length > 0;
+  const fechasDefectoPgpIni = `${anioActual}-01-01`;
+  const fechasDefectoPgpFin = `${anioActual}-12-31`;
   const hayFiltrosActivos =
+    pgpFechaInicio !== fechasDefectoPgpIni ||
+    pgpFechaFin !== fechasDefectoPgpFin ||
     pgpCodEmpresa !== "ALL" ||
     pgpAgrupappal !== "ALL" ||
     tieneCodservEscrito ||
@@ -2341,12 +2652,21 @@ export default function App() {
     tieneDx1Escrito;
 
   const handleLimpiarFiltrosPgp = () => {
+    if (pgpDebounceFiltrosTextoRef.current) {
+      window.clearTimeout(pgpDebounceFiltrosTextoRef.current);
+      pgpDebounceFiltrosTextoRef.current = null;
+    }
+    ultimaClaveFiltrosPgpRef.current = "";
+    setPgpFechaInicio(fechasDefectoPgpIni);
+    setPgpFechaFin(fechasDefectoPgpFin);
     setPgpCodEmpresa("ALL");
     setPgpAgrupappal("ALL");
     setBusquedaAgrupappal("");
     setPgpCodservInput("");
     setPgpServicio("");
-    setSugerenciasServicio([]);
+    setVinculoServicioOrigen(null);
+    setOpcionesServicio([]);
+    setBusquedaServicioPgp("");
     setDropdownServicioOpen(false);
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
@@ -2356,9 +2676,6 @@ export default function App() {
     setDropdownAgrupappalOpen(false);
     setPaginaPacientes(1);
     setPgpOrdenTotal("default");
-    if (nota?.id_nota) {
-      cargarDatosPgp(nota.id_nota, pgpFechaInicio, pgpFechaFin, "ALL", "ALL", "", "ALL", "", "default");
-    }
   };
 
   const calcCompValoresItem = (item) => {
@@ -2481,31 +2798,12 @@ export default function App() {
     return COMP_MESES_OPTS.filter((opt) => opt.label.toLowerCase().includes(q));
   }, [busquedaCompSrvMes]);
 
-  const agrupadoresNtOpciones = useMemo(() => {
-    const desdeApi = Array.isArray(comparativoServicios?.agrupadores_nt)
-      ? comparativoServicios.agrupadores_nt
-      : [];
-    if (desdeApi.length) return desdeApi;
-    const s = new Set();
-    (comparativoServicios?.items || []).forEach((i) => {
-      if (i.agrupador_nt) s.add(i.agrupador_nt);
-    });
-    return [...s].sort();
-  }, [comparativoServicios]);
-
-  const agrupadoresNtFiltrados = useMemo(() => {
-    const q = busquedaCompSrvAgrupador.trim().toLowerCase();
-    if (!q) return agrupadoresNtOpciones;
-    return agrupadoresNtOpciones.filter((a) => a.toLowerCase().includes(q));
-  }, [agrupadoresNtOpciones, busquedaCompSrvAgrupador]);
-
   useEffect(() => {
     setPaginaCompServicios(1);
   }, [
     compSrvAnio,
     compSrvMesFiltro,
     compSrvCodEmpresa,
-    compSrvAgrupadorNt,
     compSrvFiltroEstado,
     compSrvBusqueda,
     subVistaComparativoServicios,
@@ -2515,7 +2813,6 @@ export default function App() {
   const serviciosComparativoPreEstado = useMemo(() => {
     const base = Array.isArray(comparativoServicios?.items) ? comparativoServicios.items : [];
     return base.filter((item) => {
-      if (compSrvAgrupadorNt !== "ALL" && item.agrupador_nt !== compSrvAgrupadorNt) return false;
       const q = compSrvBusqueda.trim().toLowerCase();
       if (q) {
         const blob = `${item.codigo_cups} ${item.descripcion_nt} ${item.servicio_tmpbi1}`.toLowerCase();
@@ -2524,7 +2821,7 @@ export default function App() {
       return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [comparativoServicios, compSrvAgrupadorNt, compSrvBusqueda, compSrvMesFiltro]);
+  }, [comparativoServicios, compSrvBusqueda, compSrvMesFiltro]);
 
   const conteosEstadoCompServ = useMemo(() => {
     const counts = { ALL: 0, CRITICA: 0, PREVENTIVA: 0, OK: 0, SIN_CONSUMO: 0 };
@@ -3145,8 +3442,10 @@ export default function App() {
         ? "Año completo"
         : COMP_MESES_OPTS.find((m) => m.value === compSrvMesFiltro)?.label || compSrvMesFiltro;
     const estadoCompSrvSeleccionado = COMP_SERV_ESTADO_OPTS.find((o) => o.value === compSrvFiltroEstado);
-    const textoEmpresaSeleccionada =
-      OPCIONES_EMPRESA_PGP.find((o) => o.value === compSrvCodEmpresa)?.label || "Todas (10243 + 10244)";
+    const claseDisparadorCompSrv = (abierto) =>
+      `w-full h-[38px] box-border px-3 bg-white border rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+        abierto ? "border-[#D81B60] ring-2 ring-[#D81B60]/15" : "border-slate-200"
+      }`;
     const {
       totalServiciosFiltrados,
       totalPaginasCompServicios,
@@ -3191,9 +3490,9 @@ export default function App() {
     return (
       <>
         <div className="space-y-4">
-          <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm space-y-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <div>
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+            <div className="flex flex-col lg:flex-row lg:items-end gap-2.5">
+              <div className="w-full lg:w-[86px] shrink-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
                 <input
                   type="number"
@@ -3204,10 +3503,10 @@ export default function App() {
                     compSrvMesAutoRef.current = false;
                     setCompSrvAnio(Number(e.target.value) || compSrvAnio);
                   }}
-                  className="w-28 h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
+                  className="w-full h-[38px] box-border px-3 text-sm border border-slate-200 rounded-lg focus:border-[#D81B60] outline-none"
                 />
               </div>
-              <div ref={dropdownCompSrvMesRef} className="relative">
+              <div ref={dropdownCompSrvMesRef} className="relative w-full lg:w-[155px] shrink-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
                 <button
                   type="button"
@@ -3215,168 +3514,120 @@ export default function App() {
                     setDropdownCompSrvMesOpen((p) => !p);
                     setDropdownCompSrvEmpresaOpen(false);
                     setDropdownCompSrvEstadoOpen(false);
-                    setDropdownCompSrvAgrupadorOpen(false);
                   }}
-                  className={`w-48 h-[40px] box-border px-3 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer whitespace-nowrap ${
-                    dropdownCompSrvMesOpen ? "border-[#D81B60] ring-2 ring-[#D81B60]/15" : "border-slate-300"
-                  }`}
+                  className={claseDisparadorCompSrv(dropdownCompSrvMesOpen)}
                 >
-                  <span className="truncate font-medium text-slate-800">
+                  <span className="truncate text-xs font-medium text-slate-800 min-w-0">
                     {COMP_MESES_OPTS.find((m) => m.value === compSrvMesFiltro)?.label || "Mes"}
                   </span>
-                  <span className="text-slate-400">▾</span>
+                  <IconChevronDownCompSrv open={dropdownCompSrvMesOpen} />
                 </button>
-                {dropdownCompSrvMesOpen && (
-                  <div className="absolute left-0 mt-1.5 w-64 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
-                    <div className="p-2 border-b border-slate-100">
-                      <input
-                        type="text"
-                        value={busquedaCompSrvMes}
-                        onChange={(e) => setBusquedaCompSrvMes(e.target.value)}
-                        placeholder="Buscar mes..."
-                        className="w-full px-2.5 py-1.5 text-xs border border-[#D81B60] rounded-lg"
-                      />
-                    </div>
-                    <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-                      {opcionesCompSrvMesFiltradas.map((opcion) => (
-                        <button
-                          key={opcion.value}
-                          type="button"
-                          onClick={() => {
-                            setCompSrvMesFiltro(opcion.value);
-                            setDropdownCompSrvMesOpen(false);
-                          }}
-                          className={`w-full px-3 py-2 text-left text-xs flex justify-between ${
-                            compSrvMesFiltro === opcion.value
-                              ? "bg-[#FCE7EF] text-[#D81B60] font-bold"
-                              : "hover:bg-slate-50"
-                          }`}
-                        >
-                          {opcion.label}
-                          {compSrvMesFiltro === opcion.value && <span>✓</span>}
-                        </button>
-                      ))}
-                    </div>
+                <CompSrvAnimatedDropdownPanel open={dropdownCompSrvMesOpen} className="w-64 overflow-hidden !py-0">
+                  <div className="p-2 border-b border-slate-100">
+                    <input
+                      type="text"
+                      value={busquedaCompSrvMes}
+                      onChange={(e) => setBusquedaCompSrvMes(e.target.value)}
+                      placeholder="Buscar mes..."
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#D81B60] rounded-lg focus:outline-none"
+                    />
                   </div>
-                )}
+                  <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 py-1">
+                    {opcionesCompSrvMesFiltradas.map((opcion) => (
+                      <button
+                        key={opcion.value}
+                        type="button"
+                        onClick={() => {
+                          setCompSrvMesFiltro(opcion.value);
+                          setDropdownCompSrvMesOpen(false);
+                          setBusquedaCompSrvMes("");
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs flex justify-between ${
+                          compSrvMesFiltro === opcion.value
+                            ? "bg-[#FCE7EF] text-[#D81B60] font-bold"
+                            : "hover:bg-slate-50"
+                        }`}
+                      >
+                        {opcion.label}
+                        {compSrvMesFiltro === opcion.value && <span>✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                </CompSrvAnimatedDropdownPanel>
               </div>
-              <div ref={dropdownCompSrvEmpresaRef} className="relative">
+              <div ref={dropdownCompSrvEmpresaRef} className="relative w-full lg:w-[275px] xl:w-[305px] shrink-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
                 <button
                   type="button"
-                  onClick={() => setDropdownCompSrvEmpresaOpen((p) => !p)}
-                  className="w-64 h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg text-left cursor-pointer whitespace-nowrap flex items-center gap-2"
+                  onClick={() => {
+                    setDropdownCompSrvEmpresaOpen((p) => !p);
+                    setDropdownCompSrvMesOpen(false);
+                    setDropdownCompSrvEstadoOpen(false);
+                  }}
+                  className={claseDisparadorCompSrv(dropdownCompSrvEmpresaOpen)}
                 >
-                  <span className="truncate block text-left flex-1 min-w-0" title={textoEmpresaSeleccionada}>
-                    {textoEmpresaSeleccionada}
+                  <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                    {OPCIONES_EMPRESA_PGP.find((o) => o.value === compSrvCodEmpresa)?.label ||
+                      "Todas (10243 Contributivo + 10244 Subsidiado)"}
                   </span>
-                  <span className="text-slate-400 shrink-0 text-xs">▾</span>
+                  <IconChevronDownCompSrv open={dropdownCompSrvEmpresaOpen} />
                 </button>
-                {dropdownCompSrvEmpresaOpen && (
-                  <div className="absolute z-40 mt-1 w-80 bg-white border border-[#F2C6D4] rounded-xl shadow-xl">
-                    {OPCIONES_EMPRESA_PGP.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => {
-                          compSrvMesAutoRef.current = false;
-                          setCompSrvCodEmpresa(opt.value);
-                          setDropdownCompSrvEmpresaOpen(false);
-                        }}
-                        className={`w-full px-3 py-2 text-left text-xs ${
-                          compSrvCodEmpresa === opt.value ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : ""
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div ref={dropdownCompSrvAgrupadorRef} className="relative">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador NT</label>
-                <button
-                  type="button"
-                  onClick={() => setDropdownCompSrvAgrupadorOpen((p) => !p)}
-                  className="w-56 h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg text-left truncate cursor-pointer whitespace-nowrap"
-                >
-                  {compSrvAgrupadorNt === "ALL" ? "Todos los agrupadores" : compSrvAgrupadorNt}
-                </button>
-                {dropdownCompSrvAgrupadorOpen && (
-                  <div className="absolute z-40 mt-1 w-72 bg-white border border-[#F2C6D4] rounded-xl shadow-xl max-h-64 overflow-y-auto">
-                    <input
-                      className="w-full px-2 py-1 text-xs border-b"
-                      value={busquedaCompSrvAgrupador}
-                      onChange={(e) => setBusquedaCompSrvAgrupador(e.target.value)}
-                      placeholder="Buscar agrupador..."
-                    />
+                <CompSrvAnimatedDropdownPanel open={dropdownCompSrvEmpresaOpen} className="w-80 max-h-72 overflow-y-auto">
+                  {OPCIONES_EMPRESA_PGP.map((opt) => (
                     <button
+                      key={opt.value}
                       type="button"
-                      className="w-full px-3 py-2 text-left text-xs font-bold"
                       onClick={() => {
-                        setCompSrvAgrupadorNt("ALL");
-                        setDropdownCompSrvAgrupadorOpen(false);
+                        compSrvMesAutoRef.current = false;
+                        setCompSrvCodEmpresa(opt.value);
+                        setDropdownCompSrvEmpresaOpen(false);
                       }}
+                      className={`w-full px-3 py-2 text-left text-xs ${
+                        compSrvCodEmpresa === opt.value ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                      }`}
                     >
-                      Todos
+                      {opt.label}
                     </button>
-                    {agrupadoresNtFiltrados.map((agr) => (
-                      <button
-                        key={agr}
-                        type="button"
-                        onClick={() => {
-                          setCompSrvAgrupadorNt(agr);
-                          setDropdownCompSrvAgrupadorOpen(false);
-                        }}
-                        className={`w-full px-3 py-2 text-left text-xs ${
-                          compSrvAgrupadorNt === agr ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : ""
-                        }`}
-                      >
-                        {agr}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                  ))}
+                </CompSrvAnimatedDropdownPanel>
               </div>
-              <div ref={dropdownCompSrvEstadoRef} className="relative">
+              <div ref={dropdownCompSrvEstadoRef} className="relative w-full lg:w-[175px] shrink-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5 h-[38px]">
                   <button
                     type="button"
                     onClick={() => {
                       setDropdownCompSrvEstadoOpen((p) => !p);
                       setDropdownCompSrvMesOpen(false);
                       setDropdownCompSrvEmpresaOpen(false);
-                      setDropdownCompSrvAgrupadorOpen(false);
                     }}
-                    className={`min-w-[14rem] h-[40px] box-border px-3 text-sm border rounded-lg text-left cursor-pointer flex items-center gap-2 whitespace-nowrap ${
-                      dropdownCompSrvEstadoOpen || compSrvFiltroEstado !== "ALL"
-                        ? "border-[#D81B60] ring-2 ring-[#D81B60]/15 bg-white"
-                        : "border-slate-300"
-                    }`}
+                    className={`flex-1 min-w-0 ${claseDisparadorCompSrv(dropdownCompSrvEstadoOpen)}`}
                   >
-                    {compSrvFiltroEstado !== "ALL" && estadoCompSrvSeleccionado && (
-                      <span
-                        className={`w-2 h-2 rounded-full shrink-0 ${estadoCompSrvSeleccionado.dotClass}`}
-                      />
-                    )}
-                    <span className="truncate font-medium text-slate-800 text-xs">
-                      {estadoCompSrvSeleccionado?.label || "Estado"}
+                    <span className="flex items-center gap-1.5 min-w-0 flex-1">
+                      {compSrvFiltroEstado !== "ALL" && estadoCompSrvSeleccionado && (
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${estadoCompSrvSeleccionado.dotClass}`}
+                        />
+                      )}
+                      <span className="truncate text-xs font-medium text-slate-800">
+                        {estadoCompSrvSeleccionado?.label || "Estado"}
+                      </span>
                     </span>
+                    <IconChevronDownCompSrv open={dropdownCompSrvEstadoOpen} />
                   </button>
                   {compSrvFiltroEstado !== "ALL" && (
                     <button
                       type="button"
                       onClick={() => setCompSrvFiltroEstado("ALL")}
                       title="Quitar filtro de estado"
-                      className="text-slate-400 hover:text-[#D81B60] text-xs font-bold px-1 cursor-pointer"
+                      className="text-slate-400 hover:text-[#D81B60] text-xs font-bold px-1 cursor-pointer shrink-0"
                     >
                       ✕
                     </button>
                   )}
                 </div>
-                {dropdownCompSrvEstadoOpen && (
-                  <div className="absolute z-40 mt-1 w-80 bg-white border border-[#F2C6D4] rounded-xl shadow-xl overflow-hidden">
+                <CompSrvAnimatedDropdownPanel open={dropdownCompSrvEstadoOpen} className="w-80 overflow-hidden !py-0">
+                  <div className="py-1">
                     {COMP_SERV_ESTADO_OPTS.map((opt) => {
                       const count = conteosEstadoCompServ[opt.value] ?? 0;
                       const activo = compSrvFiltroEstado === opt.value;
@@ -3403,53 +3654,78 @@ export default function App() {
                       );
                     })}
                   </div>
-                )}
+                </CompSrvAnimatedDropdownPanel>
               </div>
-              <div className="flex-1 min-w-[200px]">
+              <div className="w-full lg:flex-1 min-w-[200px]">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar CUPS / Servicio</label>
                 <input
                   type="text"
                   value={compSrvBusqueda}
                   onChange={(e) => setCompSrvBusqueda(e.target.value)}
                   placeholder="Código CUPS, descripción NT o servicio tmpbi1..."
-                  className="w-full h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
+                  className="w-full h-[38px] box-border px-3 text-sm border border-slate-200 rounded-lg focus:border-[#D81B60] outline-none"
                 />
               </div>
-              <div className="flex flex-wrap gap-2 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => {
-                    compSrvMesAutoRef.current = false;
-                    limpiarCachePgpCliente();
-                    cargarComparativoServicios(undefined, undefined, undefined, false, true);
-                  }}
-                  disabled={cargandoComparativoServicios}
-                  className="h-[40px] px-4 text-sm font-semibold text-white bg-[#D81B60] rounded-lg disabled:opacity-60 cursor-pointer"
+              <button
+                type="button"
+                onClick={() => {
+                  compSrvMesAutoRef.current = false;
+                  limpiarCachePgpCliente();
+                  cargarComparativoServicios(undefined, undefined, undefined, false, true);
+                }}
+                disabled={cargandoComparativoServicios}
+                className="w-full lg:w-auto shrink-0 h-[38px] px-4 bg-white hover:bg-[#1B2A59] text-[#1B2A59] hover:text-white border border-[#1B2A59]/25 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 lg:self-end"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="w-4 h-4 shrink-0"
+                  aria-hidden="true"
                 >
-                  {cargandoComparativoServicios ? "Actualizando..." : "Actualizar"}
-                </button>
-              </div>
+                  <path d="M21 12a9 9 0 11-2.64-6.36M21 3v6h-6" />
+                </svg>
+                <span>{cargandoComparativoServicios ? "Actualizando..." : "Actualizar"}</span>
+              </button>
             </div>
           </section>
 
-          <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <h3 className="text-sm font-bold text-[#1B2A59]">
-                Top 15 Servicios Específicos: Pactado NT vs. Ejecutado Real ({mesLabelSrv})
-              </h3>
-              <button
-                type="button"
-                onClick={() => setMostrarGraficaCompServ((v) => !v)}
-                className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg"
-              >
-                {mostrarGraficaCompServ ? "Ocultar gráfica" : "Mostrar gráfica"}
-              </button>
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#1B2A59]">
+                  Top 15 Servicios Específicos: Pactado NT vs. Ejecutado Real ({mesLabelSrv})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Comparación por código CUPS entre techo contractual y ejecución real
+                </p>
+              </div>
+              {mostrarGraficaCompServ ? (
+                <button
+                  type="button"
+                  onClick={() => setMostrarGraficaCompServ(false)}
+                  className="bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+                >
+                  <span>Ocultar gráfica</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMostrarGraficaCompServ(true)}
+                  className="animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+                >
+                  {indicadorPulseGraficaPgp}
+                  <span>Mostrar gráfica</span>
+                </button>
+              )}
             </div>
             {mostrarGraficaCompServ &&
               (datosGraficaCompServ.length === 0 ? (
-                <p className="text-sm text-slate-400 text-center py-10">Sin datos para graficar.</p>
+                <p className="text-sm text-slate-400 text-center py-10 mt-4">Sin datos para graficar.</p>
               ) : (
-                <div className="w-full overflow-x-auto pb-2">
+                <div className="w-full overflow-x-auto pb-2 mt-4">
                   <div style={{ width: Math.max(960, datosGraficaCompServ.length * 110), height: 360 }}>
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={datosGraficaCompServ} margin={{ top: 16, right: 12, left: 8, bottom: 72 }}>
@@ -3743,9 +4019,95 @@ export default function App() {
     return (
       <>
       <div className="space-y-4">
-        <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm space-y-3">
-          <div className="flex flex-wrap items-end gap-3">
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
             <div>
+              {mostrarKpisComparativo ? (
+                <button
+                  type="button"
+                  onClick={() => setMostrarKpisComparativo(false)}
+                  className="bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer"
+                  title="Ocultar tarjetas resumen"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 20 20"
+                    fill="currentColor"
+                    className="w-4 h-4 text-slate-500"
+                  >
+                    <path
+                      fillRule="evenodd"
+                      d="M14.77 12.79a.75.75 0 01-1.06-.02L10 8.832 6.29 12.77a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z"
+                      clipRule="evenodd"
+                    />
+                  </svg>
+                  <span>Ocultar tarjetas</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMostrarKpisComparativo(true)}
+                  className="animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer"
+                >
+                  {indicadorPulseGraficaPgp}
+                  <span>Mostrar tarjetas</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5 flex-wrap justify-end">
+              <button
+                type="button"
+                onClick={() => setDrawerAlertasOpen(true)}
+                className="bg-[#FFF5F8] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4] font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="w-4 h-4 shrink-0"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+                <span>Ver Alertas PGP</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-bold ${
+                    alertasVisiblesCount > 0 ? "bg-[#D81B60] text-white" : "bg-slate-300 text-slate-700"
+                  }`}
+                >
+                  {alertasVisiblesCount}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  limpiarCachePgpCliente();
+                  cargarComparativoPgp(undefined, undefined, undefined, true);
+                }}
+                disabled={cargandoComparativo}
+                className="bg-white hover:bg-[#1B2A59] text-[#1B2A59] hover:text-white border border-[#1B2A59]/25 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="w-4 h-4 shrink-0"
+                  aria-hidden="true"
+                >
+                  <path d="M21 12a9 9 0 11-2.64-6.36M21 3v6h-6" />
+                </svg>
+                <span>{cargandoComparativo ? "Actualizando..." : "Actualizar"}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+            <div className="lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
               <input
                 type="number"
@@ -3753,10 +4115,10 @@ export default function App() {
                 max={2035}
                 value={compAnio}
                 onChange={(e) => setCompAnio(Number(e.target.value) || compAnio)}
-                className="w-28 px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
               />
             </div>
-            <div ref={dropdownCompMesRef} className="relative">
+            <div ref={dropdownCompMesRef} className="relative lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
               <button
                 type="button"
@@ -3766,7 +4128,7 @@ export default function App() {
                   setDropdownCompEstadoOpen(false);
                   setBusquedaCompMes("");
                 }}
-                className={`w-48 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompMesOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
                     : compMesFiltro !== "ALL"
@@ -3837,7 +4199,7 @@ export default function App() {
               )}
             </div>
 
-            <div ref={dropdownCompEmpresaRef} className="relative">
+            <div ref={dropdownCompEmpresaRef} className="relative lg:col-span-3">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
               <button
                 type="button"
@@ -3846,7 +4208,7 @@ export default function App() {
                   setDropdownCompMesOpen(false);
                   setDropdownCompEstadoOpen(false);
                 }}
-                className={`w-64 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full min-h-[40px] px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompEmpresaOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
                     : compCodEmpresa !== "ALL"
@@ -3854,7 +4216,7 @@ export default function App() {
                       : "border-slate-300 hover:border-slate-400"
                 }`}
               >
-                <span className="truncate font-medium text-slate-800">
+                <span className="font-medium text-slate-800 leading-snug whitespace-normal pr-1">
                   {OPCIONES_EMPRESA_PGP.find((opt) => opt.value === compCodEmpresa)?.label ||
                     "Todas (10243 Contributivo + 10244 Subsidiado)"}
                 </span>
@@ -3903,7 +4265,7 @@ export default function App() {
               )}
             </div>
 
-            <div ref={dropdownCompEstadoRef} className="relative">
+            <div ref={dropdownCompEstadoRef} className="relative lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
               <button
                 type="button"
@@ -3912,7 +4274,7 @@ export default function App() {
                   setDropdownCompMesOpen(false);
                   setDropdownCompEmpresaOpen(false);
                 }}
-                className={`w-52 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompEstadoOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
                     : compFiltroEstado !== "TODOS"
@@ -3967,7 +4329,7 @@ export default function App() {
                 </div>
               )}
             </div>
-            <div className="flex-1 min-w-[200px]">
+            <div className="lg:col-span-3">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar agrupador</label>
               <input
                 type="text"
@@ -3977,75 +4339,10 @@ export default function App() {
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
               />
             </div>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto">
-              <button
-                type="button"
-                onClick={() => setMostrarKpisComparativo((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-[#1B2A59] border border-slate-300 transition cursor-pointer"
-                title={mostrarKpisComparativo ? "Ocultar tarjetas resumen" : "Mostrar tarjetas resumen"}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className={`w-4 h-4 text-slate-500 transition-transform ${
-                    mostrarKpisComparativo ? "" : "rotate-180"
-                  }`}
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M14.77 12.79a.75.75 0 01-1.06-.02L10 8.832 6.29 12.77a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-                <span>{mostrarKpisComparativo ? "Ocultar tarjetas" : "Mostrar tarjetas"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDrawerAlertasOpen(true)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer shadow-xs ${
-                  alertasVisiblesCount > 0
-                    ? "bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4]"
-                    : "bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200"
-                }`}
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className="w-4 h-4 shrink-0"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-                <span>Ver Alertas PGP</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold ${
-                    alertasVisiblesCount > 0 ? "bg-[#D81B60] text-white" : "bg-slate-300 text-slate-700"
-                  }`}
-                >
-                  {alertasVisiblesCount}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  limpiarCachePgpCliente();
-                  cargarComparativoPgp(undefined, undefined, undefined, true);
-                }}
-                disabled={cargandoComparativo}
-                className="px-4 py-2 text-sm font-semibold text-white bg-[#D81B60] hover:bg-[#B81450] rounded-lg disabled:opacity-60 cursor-pointer"
-              >
-                {cargandoComparativo ? "Actualizando..." : "Actualizar"}
-              </button>
-            </div>
           </div>
 
           {mostrarKpisComparativo && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="pt-2 border-t border-slate-100 grid grid-cols-1 md:grid-cols-3 gap-3.5">
               <div className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/80 p-4">
                 <p className="text-[11px] font-bold uppercase text-[#1B2A59]">Techo Nota Técnica</p>
                 <p className="text-lg font-extrabold text-[#1B2A59] mt-1">{formatCOP(kpisComparativo.techo)}</p>
@@ -4073,8 +4370,8 @@ export default function App() {
           )}
         </section>
 
-        <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-1">
             <div>
               <h3 className="text-sm font-bold text-[#1B2A59]">
                 Pactado Nota Técnica vs. Ejecutado Real ({nombreMesComparativo})
@@ -4084,43 +4381,26 @@ export default function App() {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setMostrarGraficaComparativo((prev) => !prev)}
-              title={mostrarGraficaComparativo ? "Ocultar gráfica comparativa" : "Mostrar gráfica comparativa"}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-[#FFF5F8] text-[#1B2A59] hover:text-[#D81B60] border border-slate-300 hover:border-[#F2C6D4] transition cursor-pointer shrink-0"
-            >
-              {mostrarGraficaComparativo ? (
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className="w-4 h-4 text-slate-500"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M3.28 2.22a.75.75 0 00-1.06 1.06l14.5 14.5a.75.75 0 101.06-1.06l-1.745-1.745a10.029 10.029 0 003.3-4.38 1.651 1.651 0 000-1.185A10.004 10.004 0 009.999 3a9.956 9.956 0 00-4.744 1.194L3.28 2.22zM7.752 6.69l1.092 1.092a2.5 2.5 0 013.374 3.373l1.091 1.092a4 4 0 00-5.557-5.557z"
-                    clipRule="evenodd"
-                  />
-                  <path d="M10.748 13.93l2.523 2.523a9.987 9.987 0 01-3.27.547c-4.258 0-7.894-2.66-9.337-6.41a1.651 1.651 0 010-1.186A10.007 10.007 0 012.839 6.02L6.07 9.252a4 4 0 004.678 4.678z" />
-                </svg>
-              ) : (
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 20 20"
-                  fill="currentColor"
-                  className="w-4 h-4 text-[#D81B60]"
-                >
-                  <path d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z" />
-                  <path
-                    fillRule="evenodd"
-                    d="M.664 10.59a1.651 1.651 0 010-1.186A10.004 10.004 0 0110 3c4.257 0 7.893 2.66 9.336 6.41.147.381.146.804 0 1.186A10.004 10.004 0 0110 17c-4.257 0-7.893-2.66-9.336-6.41zM14 10a4 4 0 11-8 0 4 4 0 018 0z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              )}
-              <span>{mostrarGraficaComparativo ? "Ocultar gráfica" : "Mostrar gráfica"}</span>
-            </button>
+            {mostrarGraficaComparativo ? (
+              <button
+                type="button"
+                onClick={() => setMostrarGraficaComparativo(false)}
+                title="Ocultar gráfica comparativa"
+                className="bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+              >
+                <span>Ocultar gráfica</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setMostrarGraficaComparativo(true)}
+                title="Mostrar gráfica comparativa"
+                className="animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+              >
+                {indicadorPulseGraficaPgp}
+                <span>Mostrar gráfica</span>
+              </button>
+            )}
           </div>
           {mostrarGraficaComparativo &&
             (datosGraficaComparativo.length === 0 ? (
@@ -4534,6 +4814,18 @@ export default function App() {
     );
   };
 
+  const indicadorPulseGraficaPgp = (
+    <span className="relative flex h-2.5 w-2.5">
+      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#D81B60] opacity-75" />
+      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#D81B60]" />
+    </span>
+  );
+
+  const claseBotonToggleGraficaPgp = (abierto) =>
+    abierto
+      ? "inline-flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 font-semibold px-3 py-1.5 rounded-xl transition cursor-pointer shrink-0 text-xs"
+      : "animate-pulso-graficas inline-flex items-center gap-2 bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/50 font-bold px-3.5 py-1.5 rounded-xl transition cursor-pointer shrink-0 text-xs";
+
   const renderVistaPacientesPgp = () => {
     if (!nota) {
       return (
@@ -4585,21 +4877,9 @@ export default function App() {
               type="button"
               onClick={() => {
                 const anio = new Date().getFullYear();
-                const ini = `${anio}-01-01`;
-                const fin = `${anio}-12-31`;
-                setPgpFechaInicio(ini);
-                setPgpFechaFin(fin);
+                setPgpFechaInicio(`${anio}-01-01`);
+                setPgpFechaFin(`${anio}-12-31`);
                 setPaginaPacientes(1);
-                cargarDatosPgp(
-                  nota.id_nota,
-                  ini,
-                  fin,
-                  pgpCodEmpresa,
-                  pgpAgrupappal,
-                  pgpCodservInput,
-                  pgpAgrupador,
-                  pgpDx1Input
-                );
               }}
               className="px-3.5 py-2 text-sm font-semibold text-[#1B2A59] bg-white hover:bg-[#FDF7F9] border border-[#F2C6D4] rounded-lg transition cursor-pointer"
             >
@@ -4615,6 +4895,7 @@ export default function App() {
                   setDropdownEmpresaOpen((prev) => !prev);
                   setDropdownAgrupadorOpen(false);
                   setDropdownAgrupappalOpen(false);
+                  setDropdownServicioOpen(false);
                 }}
                 className={`w-80 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownEmpresaOpen
@@ -4679,6 +4960,7 @@ export default function App() {
                   setDropdownAgrupappalOpen((prev) => !prev);
                   setDropdownEmpresaOpen(false);
                   setDropdownAgrupadorOpen(false);
+                  setDropdownServicioOpen(false);
                   setBusquedaAgrupappal("");
                 }}
                 className={`w-64 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
@@ -4780,114 +5062,147 @@ export default function App() {
             </div>
 
             <div data-tour="filtro-codserv-pgp">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Código Servicio (codserv)</label>
+              <div className="flex items-center justify-between gap-2 mb-1 min-h-[1rem]">
+                <label className="text-xs font-semibold text-slate-600">Código CUPS</label>
+                {vinculoServicioOrigen === "servicio" && (
+                  <span
+                    className="text-[10px] text-slate-500 flex items-center gap-1 shrink-0"
+                    title="El código está asociado al servicio seleccionado. Elija «Todos» en Servicio para editarlo."
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      className="w-3 h-3 text-slate-400"
+                      aria-hidden="true"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M10 1a4.5 4.5 0 00-4.5 4.5V9H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-.5V5.5A4.5 4.5 0 0010 1zm3 8V5.5a3 3 0 10-6 0V9h6z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                    Vinculado al servicio
+                  </span>
+                )}
+              </div>
               <input
                 type="text"
+                disabled={vinculoServicioOrigen === "servicio"}
                 value={pgpCodservInput}
-                onChange={(e) => setPgpCodservInput(e.target.value)}
+                onChange={(e) => manejarCambioCodservPgp(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" && vinculoServicioOrigen !== "servicio") {
                     e.preventDefault();
                     aplicarFiltrosPgp();
                   }
                 }}
                 placeholder="Ej: 890201 o 9925..."
-                className={`w-56 px-3 py-2 text-sm bg-white border rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none transition ${
-                  tieneCodservEscrito
-                    ? "border-[#D81B60]/60 bg-[#FFF9FB] focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15"
-                    : "border-slate-300 focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15"
+                className={`w-56 px-3 py-2 text-sm border rounded-lg placeholder:text-slate-400 focus:outline-none transition ${
+                  vinculoServicioOrigen === "servicio"
+                    ? "bg-slate-100/90 text-slate-500 border-slate-200 cursor-not-allowed select-none font-mono"
+                    : tieneCodservEscrito
+                    ? "bg-white text-slate-800 border-[#D81B60]/60 bg-[#FFF9FB] focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15"
+                    : "bg-white text-slate-800 border-slate-300 focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15"
                 }`}
               />
             </div>
 
             <div ref={dropdownServicioRef} data-tour="filtro-servicio-pgp" className="relative min-w-[230px] flex-1 max-w-md">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Servicio (tmpbi1)</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={pgpServicio}
-                  onFocus={() => {
-                    if (pgpServicio.trim().length >= 2) setDropdownServicioOpen(true);
-                  }}
-                  onChange={(e) => {
-                    setPgpServicio(e.target.value);
-                    if (e.target.value.trim().length >= 2) {
-                      setDropdownServicioOpen(true);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      setDropdownServicioOpen(false);
-                      aplicarFiltrosPgp();
-                    }
-                  }}
-                  placeholder="Ej: MOHS, BIOPSIA, QUIMIO..."
-                  className={`w-full px-3 pr-8 py-2 text-sm bg-white border rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none transition ${
-                    dropdownServicioOpen || pgpServicio.trim()
-                      ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
-                      : "border-slate-300 hover:border-slate-400"
+              <button
+                type="button"
+                onClick={() => {
+                  setDropdownServicioOpen((prev) => !prev);
+                  setDropdownEmpresaOpen(false);
+                  setDropdownAgrupadorOpen(false);
+                  setDropdownAgrupappalOpen(false);
+                  if (!dropdownServicioOpen) setBusquedaServicioPgp("");
+                }}
+                className={`w-full h-[38px] box-border px-3 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                  dropdownServicioOpen
+                    ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
+                    : tieneServicioEscrito
+                    ? "border-[#D81B60]/60 bg-[#FFF9FB]"
+                    : "border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                  {!tieneServicioEscrito
+                    ? opcionesServicio.length === 0
+                      ? "Sin servicios disponibles"
+                      : `Todos (${opcionesServicio.length})`
+                    : (() => {
+                        const q = pgpServicio.trim().toUpperCase();
+                        const match = opcionesServicio.find((s) => String(s).trim().toUpperCase() === q);
+                        return match || pgpServicio;
+                      })()}
+                </span>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  className={`w-4 h-4 shrink-0 transition-transform duration-200 ease-out ${
+                    dropdownServicioOpen ? "rotate-180 text-[#D81B60]" : "text-slate-400"
                   }`}
-                />
-                {pgpServicio && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPgpServicio("");
-                      setSugerenciasServicio([]);
-                      setDropdownServicioOpen(false);
-                    }}
-                    title="Limpiar servicio"
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#D81B60] text-xs font-bold cursor-pointer"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
 
-              {dropdownServicioOpen && pgpServicio.trim().length >= 2 && (
-                <div className="absolute left-0 mt-1.5 w-96 max-w-[90vw] bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
-                  <button
-                    type="button"
-                    onClick={() => cargarDatosPgpConServicio(pgpServicio.trim())}
-                    className="w-full px-3.5 py-2.5 text-left text-xs bg-[#FFF5F8] hover:bg-[#FCE7EF] text-[#D81B60] font-bold border-b border-[#F2C6D4] flex items-center justify-between gap-2 transition cursor-pointer"
-                  >
-                    <span>
-                      Filtrar todos los relacionados con «{pgpServicio.trim().toUpperCase()}»
-                    </span>
-                    <span className="shrink-0">↵</span>
-                  </button>
-
+              {dropdownServicioOpen && (
+                <div className="absolute right-0 min-w-[340px] sm:w-[400px] max-w-[90vw] z-50 mt-1.5 bg-white rounded-2xl border border-[#F2C6D4] shadow-xl overflow-hidden">
+                  <div className="p-2.5 border-b border-slate-100 bg-white">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={busquedaServicioPgp}
+                      onChange={(e) => setBusquedaServicioPgp(e.target.value)}
+                      placeholder="Buscar servicio..."
+                      className="w-full border border-[#D81B60]/60 focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 outline-none"
+                    />
+                  </div>
                   <div className="max-h-64 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
-                    {loadingSugerenciasServicio ? (
-                      <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
-                        Buscando servicios relacionados en tmpbi1...
-                      </div>
-                    ) : sugerenciasServicio.length === 0 ? (
-                      <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
-                        No se encontraron servicios con «{pgpServicio.trim()}»
-                      </div>
+                    <button
+                      type="button"
+                      onClick={() => cargarDatosPgpConServicio("")}
+                      className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
+                        !tieneServicioEscrito
+                          ? "bg-[#FCE7EF]/60 text-[#D81B60] font-semibold"
+                          : "text-slate-700 hover:bg-slate-50 font-medium"
+                      }`}
+                    >
+                      <span>Todos ({opcionesServicio.length})</span>
+                      {!tieneServicioEscrito && <span className="shrink-0 text-[#D81B60]">✓</span>}
+                    </button>
+                    {serviciosFiltradosDropdown.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-400 text-center">No se encontraron servicios</div>
                     ) : (
-                      sugerenciasServicio.map((sug, idx) => (
-                        <button
-                          key={`${sug.servicio}-${idx}`}
-                          type="button"
-                          onClick={() => cargarDatosPgpConServicio(sug.servicio)}
-                          className="w-full px-3.5 py-2.5 text-left hover:bg-[#FCE7EF]/60 transition cursor-pointer flex items-start justify-between gap-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-800 leading-snug">{sug.servicio}</p>
-                            {sug.codserv && (
-                              <span className="inline-block mt-0.5 text-[11px] font-mono text-[#1B2A59] bg-[#EEF2FF] px-1.5 py-0.5 rounded">
-                                codserv: {sug.codserv}
-                              </span>
-                            )}
-                          </div>
-                          <span className="shrink-0 text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
-                            {Number(sug.registros || 0).toLocaleString("es-CO")} reg.
-                          </span>
-                        </button>
-                      ))
+                      serviciosFiltradosDropdown.map((serv) => {
+                        const activo =
+                          tieneServicioEscrito &&
+                          serv.trim().toUpperCase() === pgpServicio.trim().toUpperCase();
+                        return (
+                          <button
+                            key={serv}
+                            type="button"
+                            onClick={() => cargarDatosPgpConServicio(serv)}
+                            className={`w-full px-3.5 py-2.5 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition ${
+                              activo
+                                ? "bg-[#FCE7EF]/60 text-[#D81B60] font-semibold"
+                                : "text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="leading-snug min-w-0">{serv}</span>
+                            {activo && <span className="shrink-0 text-[#D81B60]">✓</span>}
+                          </button>
+                        );
+                      })
                     )}
                   </div>
                 </div>
@@ -4910,6 +5225,7 @@ export default function App() {
                   setDropdownAgrupadorOpen((prev) => !prev);
                   setDropdownEmpresaOpen(false);
                   setDropdownAgrupappalOpen(false);
+                  setDropdownServicioOpen(false);
                   setBusquedaAgrupador("");
                 }}
                 className={`w-72 px-3 py-2 text-sm border rounded-lg text-left flex items-center justify-between gap-2 transition ${
@@ -5094,7 +5410,6 @@ export default function App() {
                     setDropdownEmpresaOpen(false);
                     setDropdownAgrupadorOpen(false);
                     setDropdownAgrupappalOpen(false);
-                    setPaginaPacientes(1);
                     aplicarFiltrosPgp();
                   }}
                   className={`px-5 py-2 text-sm font-semibold text-white rounded-lg shadow-xs transition whitespace-nowrap inline-flex items-center gap-2 ${
@@ -5110,23 +5425,23 @@ export default function App() {
                   )}
                   <span>{cargandoPgp ? "Filtrando..." : "Filtrar"}</span>
                 </button>
+                {hayFiltrosActivos && (
+                  <button
+                    type="button"
+                    onClick={handleLimpiarFiltrosPgp}
+                    disabled={cargandoPgp}
+                    className="bg-white hover:bg-slate-50 text-slate-600 border border-slate-200 font-semibold text-xs px-3 py-2 rounded-xl transition cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    Limpiar
+                  </button>
+                )}
               </div>
             </div>
             </div>
             {filtrosPgpPendientes && !cargandoPgp && (
               <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded-md self-center">
-                Filtros pendientes — pulsa Filtrar
+                Aplicando filtros…
               </span>
-            )}
-            {hayFiltrosActivos && (
-              <button
-                type="button"
-                onClick={handleLimpiarFiltrosPgp}
-                disabled={cargandoPgp}
-                className="px-3.5 py-2 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition cursor-pointer whitespace-nowrap disabled:opacity-60"
-              >
-                Limpiar Filtros
-              </button>
             )}
           </div>
           <div data-tour="subvistas-pgp" className="flex flex-wrap gap-2">
@@ -5164,7 +5479,7 @@ export default function App() {
             <p className="text-xs text-slate-500 mt-1">Acumulado mensual (resumen)</p>
           </div>
           <div className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
-            <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Pacientes únicos</p>
+            <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Pacientes activos</p>
             <p className="text-2xl font-bold text-[#1B2A59] mt-1">
               {kpiPgp.pacientesUnicos.toLocaleString("es-CO")}
             </p>
@@ -5173,7 +5488,7 @@ export default function App() {
           <div className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Valor total PGP</p>
             <p className="text-2xl font-bold text-[#1B2A59] mt-1">{formatCOP(kpiPgp.valorTotal)}</p>
-            <p className="text-xs text-slate-500 mt-1">Suma detalle tmpbi1</p>
+            <p className="text-xs text-slate-500 mt-1">Acumulado consolidado tmpbi1</p>
           </div>
         </section>
 
@@ -5187,9 +5502,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMostrarGraficasPgp((v) => !v)}
-                className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-[#F2C6D4] text-[#1B2A59] bg-[#FDF7F9] hover:bg-[#FCE7EF] cursor-pointer"
+                className={claseBotonToggleGraficaPgp(mostrarGraficasPgp)}
               >
-                {mostrarGraficasPgp ? "Ocultar gráficas" : "Mostrar gráficas"}
+                {!mostrarGraficasPgp && indicadorPulseGraficaPgp}
+                <span>{mostrarGraficasPgp ? "Ocultar gráficas" : "Mostrar gráficas"}</span>
               </button>
             </div>
 
@@ -5394,9 +5710,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMostrarGraficaAgrupadores((prev) => !prev)}
-                className="px-3.5 py-1.5 text-xs font-semibold text-[#1B2A59] bg-white hover:bg-[#FDF7F9] border border-[#F2C6D4] rounded-lg transition cursor-pointer shrink-0"
+                className={claseBotonToggleGraficaPgp(mostrarGraficaAgrupadores)}
               >
-                {mostrarGraficaAgrupadores ? "Ocultar gráfica" : "Mostrar gráfica"}
+                {!mostrarGraficaAgrupadores && indicadorPulseGraficaPgp}
+                <span>{mostrarGraficaAgrupadores ? "Ocultar gráfica" : "Mostrar gráfica"}</span>
               </button>
             </div>
 
@@ -5606,9 +5923,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setMostrarGraficaMedOncologicos((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-[#1B2A59] border border-slate-300 transition cursor-pointer shrink-0"
+                  className={claseBotonToggleGraficaPgp(mostrarGraficaMedOncologicos)}
                 >
-                  {mostrarGraficaMedOncologicos ? "Ocultar gráfica" : "Mostrar gráfica"}
+                  {!mostrarGraficaMedOncologicos && indicadorPulseGraficaPgp}
+                  <span>{mostrarGraficaMedOncologicos ? "Ocultar gráfica" : "Mostrar gráfica"}</span>
                 </button>
               </div>
             </div>
@@ -5828,9 +6146,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setMostrarGraficaMedicos((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-[#1B2A59] border border-slate-300 transition cursor-pointer shrink-0"
+                  className={claseBotonToggleGraficaPgp(mostrarGraficaMedicos)}
                 >
-                  {mostrarGraficaMedicos ? "Ocultar gráfica" : "Mostrar gráfica"}
+                  {!mostrarGraficaMedicos && indicadorPulseGraficaPgp}
+                  <span>{mostrarGraficaMedicos ? "Ocultar gráfica" : "Mostrar gráfica"}</span>
                 </button>
               </div>
             </div>
@@ -6264,6 +6583,599 @@ export default function App() {
     );
   };
 
+  const alternarSidebarColapsado = () => {
+    setSidebarColapsado((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("pgp_sidebar_colapsado", next ? "true" : "false");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const seleccionarVista = (vista) => {
+    if (vista === "COMPARATIVO_SERVICIOS") {
+      compSrvMesAutoRef.current = false;
+    }
+    setVistaActiva(vista);
+    setSidebarMovilAbierto(false);
+  };
+
+  const irADocumentacion = () => {
+    destruirGuiaActiva();
+    navegarA("/documentacion");
+    setSidebarMovilAbierto(false);
+  };
+
+  const expandirSidebar = () => {
+    setSidebarColapsado(false);
+    try {
+      localStorage.setItem("pgp_sidebar_colapsado", "false");
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const sidebarMuestraTexto = sidebarMovilAbierto || !sidebarColapsado;
+
+  const inicialesUsuario = useMemo(() => {
+    const n = String(user?.nombre || "Usuario").trim();
+    const parts = n.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return n.slice(0, 2).toUpperCase();
+  }, [user?.nombre]);
+
+  const esAdminPortal = user?.portal_rol === "admin" || user?.rol === "ADMIN";
+
+  const claseItemNavSidebar = (activo) => {
+    if (sidebarMuestraTexto) {
+      return activo
+        ? "bg-[#FCE7EF] text-[#D81B60] font-semibold rounded-xl px-3 py-2.5 flex items-center gap-3 transition-all w-full cursor-pointer"
+        : "text-slate-600 hover:bg-slate-50 hover:text-[#1B2A59] font-medium rounded-xl px-3 py-2.5 flex items-center gap-3 transition-all w-full cursor-pointer group";
+    }
+    return activo
+      ? "w-11 h-11 mx-auto bg-[#FCE7EF] text-[#D81B60] rounded-xl flex items-center justify-center transition-all cursor-pointer"
+      : "w-11 h-11 mx-auto text-slate-500 hover:bg-slate-50 hover:text-[#1B2A59] rounded-xl flex items-center justify-center transition-all cursor-pointer";
+  };
+
+  const iconoSidebar = (tipo, activo) => {
+    const cls = sidebarMuestraTexto
+      ? `w-5 h-5 shrink-0 ${activo ? "text-[#D81B60]" : "text-slate-400 group-hover:text-[#1B2A59]"}`
+      : `w-5 h-5 shrink-0 ${activo ? "text-[#D81B60]" : "text-slate-500"}`;
+    switch (tipo) {
+      case "file":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
+            <path d="M14 2v6h6M8 13h8M8 17h8M8 9h2" />
+          </svg>
+        );
+      case "users":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
+          </svg>
+        );
+      case "chart":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M3 3v18h18M7 16v-5M12 16V8M17 16v-9" />
+          </svg>
+        );
+      case "layers":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
+          </svg>
+        );
+      case "usercog":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="9" cy="7" r="4" />
+            <path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+            <circle cx="19" cy="17" r="2" />
+            <path d="M19 14v1M19 19v1M21 17h-1M17 17h-1" />
+          </svg>
+        );
+      case "book":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M2 3h6a4 4 0 014 4v14a3 3 0 00-3-3H2zM22 3h-6a4 4 0 00-4 4v14a3 3 0 013-3h7z" />
+          </svg>
+        );
+      case "logout":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" />
+          </svg>
+        );
+      case "plus":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        );
+      case "upload":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12" />
+          </svg>
+        );
+      case "save":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
+            <path d="M17 21v-8H7v8M7 3v5h8" />
+          </svg>
+        );
+      case "list":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+          </svg>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const seccionesSidebar = useMemo(() => {
+    const secciones = [
+      {
+        titulo: "NOTA TÉCNICA",
+        items: [
+          {
+            tipo: "vista",
+            vista: "NOTA_TECNICA",
+            label: "Nota Técnica",
+            tooltip: "CUPS y Tarifas",
+          },
+        ],
+      },
+      {
+        titulo: "AUDITORÍA PGP",
+        items: [
+          {
+            tipo: "vista",
+            vista: "PACIENTES_PGP",
+            label: "Datos y Pacientes",
+            tooltip: "Ver Datos / Pacientes PGP",
+            dataTour: "tab-pacientes-pgp",
+            icono: "users",
+          },
+          {
+            tipo: "vista",
+            vista: "COMPARATIVO_PGP",
+            label: "Comparativo y Alertas",
+            tooltip: "Comparativo y Alertas PGP",
+            icono: "chart",
+          },
+          {
+            tipo: "vista",
+            vista: "COMPARATIVO_SERVICIOS",
+            label: "Servicios Específicos",
+            tooltip: "Comparativo Servicios Específicos",
+            icono: "layers",
+          },
+        ],
+      },
+    ];
+    if (esAdmin) {
+      secciones.push({
+        titulo: "CONTROL DE ACCESOS",
+        items: [
+          {
+            tipo: "vista",
+            vista: "USUARIOS",
+            label: "Usuarios",
+            tooltip: "Gestión de Usuarios",
+            icono: "usercog",
+          },
+        ],
+      });
+    }
+    return secciones;
+  }, [esAdmin]);
+
+  const alternarModoGuia = () => {
+    const siguiente = !modoGuiaActivo;
+    setModoGuiaActivo(siguiente);
+    if (siguiente) {
+      setMenuGuiaOpen(true);
+    } else {
+      setMenuGuiaOpen(false);
+      destruirGuiaActiva();
+    }
+  };
+
+  const renderPanelMenuGuia = () =>
+    modoGuiaActivo && menuGuiaOpen ? (
+      <div className="absolute left-0 right-0 top-full mt-2 z-[55] w-[min(20rem,calc(100vw-2rem))] lg:left-full lg:right-auto lg:top-0 lg:mt-0 lg:ml-2 bg-white border border-[#F2C6D4] rounded-2xl shadow-2xl overflow-hidden text-slate-800">
+        <div className="bg-[#1B2A59] px-4 py-3 text-white flex items-center justify-between">
+          <div>
+            <p className="text-xs font-extrabold tracking-wide uppercase text-[#F48FB1]">Documentación Interactiva</p>
+            <p className="text-xs text-slate-200 mt-0.5">Elige qué parte de la app deseas explorar</p>
+          </div>
+          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#D81B60] text-white">ACTIVO</span>
+        </div>
+        <div className="p-2.5 space-y-1.5 max-h-[50vh] overflow-y-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("COMPLETO", {
+                irANotaTecnica: () => setVistaActiva("NOTA_TECNICA"),
+                irAPacientesPgp: () => setVistaActiva("PACIENTES_PGP"),
+                irAConsolidadoMensual: () => setSubVistaPgp("MENSUAL"),
+                irADetallePacientes: () => setSubVistaPgp("DETALLE"),
+                expandirPrimerAgrupador: expandirPrimerAgrupadorTour,
+              });
+            }}
+            className="w-full text-left px-3 py-2.5 rounded-xl bg-[#FCE7EF] hover:bg-[#FAD1E1] border border-[#F2C6D4] transition cursor-pointer"
+          >
+            <p className="text-xs font-extrabold text-[#D81B60]">★ Recorrido Completo (Paso a Paso)</p>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              Explica toda la app desde contratos y creación de CUPS hasta filtros y gráficas.
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("HEADER");
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+          >
+            <p className="text-xs font-bold text-[#1B2A59]">1. Menú lateral, Contratos y Excel</p>
+            <p className="text-[11px] text-slate-500">Cambio de EPS, nuevas pestañas, importación y guardado.</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("NOTA_TECNICA", {
+                irANotaTecnica: () => setVistaActiva("NOTA_TECNICA"),
+                expandirPrimerAgrupador: expandirPrimerAgrupadorTour,
+              });
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+          >
+            <p className="text-xs font-bold text-[#1B2A59]">2. Nota Técnica, + CUPS y Cotizaciones</p>
+            <p className="text-[11px] text-slate-500">KPIs, niveles 1/2, creación de CUPS, estado OK y observaciones.</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("PACIENTES_PGP", {
+                irAPacientesPgp: () => setVistaActiva("PACIENTES_PGP"),
+                irAConsolidadoMensual: () => setSubVistaPgp("MENSUAL"),
+                irADetallePacientes: () => setSubVistaPgp("DETALLE"),
+              });
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+          >
+            <p className="text-xs font-bold text-[#1B2A59]">3. Filtros PGP, CIE-10 y Gráficas</p>
+            <p className="text-[11px] text-slate-500">Fechas, filtros excluyentes, consolidado mensual y ranking.</p>
+          </button>
+        </div>
+        <div className="px-3 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+          <span className="text-[11px] text-slate-500">Apaga el switch para ocultar la guía</span>
+          <button
+            type="button"
+            onClick={() => {
+              setModoGuiaActivo(false);
+              setMenuGuiaOpen(false);
+              destruirGuiaActiva();
+            }}
+            className="text-[11px] font-bold text-[#D81B60] hover:underline cursor-pointer"
+          >
+            Desactivar
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  const botonColapsarSidebar = (
+    <button
+      type="button"
+      onClick={alternarSidebarColapsado}
+      title={sidebarColapsado ? "Expandir menú" : "Colapsar menú"}
+      className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-[#FFF5F8] hover:border-[#F2C6D4] text-slate-500 hover:text-[#D81B60] flex items-center justify-center transition cursor-pointer shrink-0 text-lg leading-none font-bold"
+    >
+      {sidebarColapsado ? "›" : "‹"}
+    </button>
+  );
+
+  const renderBloqueGestionNota = () => {
+    if (sidebarMuestraTexto) {
+      return (
+        <div className="px-3 py-3 border-b border-slate-100 bg-slate-50/60 space-y-2.5">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">NOTA TÉCNICA ACTIVA</p>
+          <select
+            data-tour="selector-contrato"
+            value={nota?.id_nota || ""}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v) cargarDetalleNota(Number(v));
+            }}
+            className="w-full px-2.5 py-2 text-xs font-semibold text-[#1B2A59] bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15 truncate"
+          >
+            <option value="" disabled>
+              -- Selecciona o importa una Nota Técnica --
+            </option>
+            {notasList.map((n) => (
+              <option key={n.id_nota} value={n.id_nota}>
+                {n.consecutivo} - {n.contratante} ({n.especialidad})
+              </option>
+            ))}
+          </select>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              data-tour="btn-nueva-pestana"
+              onClick={handleNuevaPestana}
+              className="px-2 py-1.5 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-[#1B2A59] hover:border-[#D81B60] hover:text-[#D81B60] transition cursor-pointer truncate"
+            >
+              + Nueva Pestaña
+            </button>
+            <button
+              type="button"
+              data-tour="btn-importar-excel"
+              onClick={() => importExcelInputRef.current?.click()}
+              disabled={importBloqueado}
+              title={
+                importBloqueado
+                  ? "Ya tienes una Nota Técnica activa. Haz clic en '+ Nueva Pestaña' para habilitar la importación de otro Excel."
+                  : "Importar Excel (.xlsx)"
+              }
+              className="px-2 py-1.5 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 transition cursor-pointer truncate disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              Importar Excel
+            </button>
+          </div>
+          <button
+            type="button"
+            data-tour="btn-guardar-cambios"
+            onClick={handleSaveChanges}
+            disabled={guardando || !nota}
+            className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-bold text-xs shadow-sm flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            {guardando ? "Guardando..." : "Guardar Cambios"}
+          </button>
+        </div>
+      );
+    }
+    return (
+      <div className="py-2.5 px-2 border-b border-slate-100 flex flex-col items-center gap-2">
+        <button
+          type="button"
+          title="Cambiar Nota Técnica"
+          onClick={expandirSidebar}
+          className="w-10 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 hover:border-[#D81B60] hover:text-[#D81B60] flex items-center justify-center transition cursor-pointer"
+        >
+          {iconoSidebar("list", false)}
+        </button>
+        <button
+          type="button"
+          data-tour="btn-nueva-pestana"
+          title="+ Nueva Pestaña"
+          onClick={handleNuevaPestana}
+          className="w-10 h-10 rounded-xl border border-slate-200 bg-white text-[#1B2A59] hover:border-[#D81B60] flex items-center justify-center transition cursor-pointer"
+        >
+          {iconoSidebar("plus", false)}
+        </button>
+        <button
+          type="button"
+          data-tour="btn-importar-excel"
+          title="Importar Excel (.xlsx)"
+          onClick={() => importExcelInputRef.current?.click()}
+          disabled={importBloqueado}
+          className="w-10 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 flex items-center justify-center transition cursor-pointer disabled:opacity-45"
+        >
+          {iconoSidebar("upload", false)}
+        </button>
+        <button
+          type="button"
+          data-tour="btn-guardar-cambios"
+          title="Guardar Cambios"
+          onClick={handleSaveChanges}
+          disabled={guardando || !nota}
+          className="w-10 h-10 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 flex items-center justify-center transition cursor-pointer disabled:opacity-50"
+        >
+          {iconoSidebar("save", true)}
+        </button>
+      </div>
+    );
+  };
+
+  const renderBloqueRecursosGuia = () => (
+    <div className="space-y-1.5 pt-1">
+      <p
+        className={
+          sidebarMuestraTexto
+            ? "text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-3 mb-1.5"
+            : "sr-only"
+        }
+      >
+        RECURSOS Y AYUDA
+      </p>
+      {!sidebarMuestraTexto && <div className="border-t border-slate-100 my-2" aria-hidden="true" />}
+      <button
+        type="button"
+        onClick={irADocumentacion}
+        title="Leer Manual de Usuario y Documentación Técnica"
+        className={claseItemNavSidebar(false)}
+      >
+        {iconoSidebar("book", false)}
+        {sidebarMuestraTexto && <span className="text-sm">Documentación</span>}
+      </button>
+      <div ref={menuGuiaRef} className="relative">
+        {sidebarMuestraTexto ? (
+          <div className="px-3 py-2 rounded-xl border border-slate-200/80 bg-white flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!modoGuiaActivo) {
+                  setModoGuiaActivo(true);
+                  setMenuGuiaOpen(true);
+                } else {
+                  setMenuGuiaOpen((prev) => !prev);
+                }
+              }}
+              className="flex items-center gap-2 text-left flex-1 min-w-0 cursor-pointer"
+              title="Abrir recorridos de la guía interactiva"
+            >
+              <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#D81B60] text-white text-[11px] font-extrabold shrink-0">
+                ?
+              </span>
+              <span className="text-xs font-semibold text-[#1B2A59] truncate">Guía interactiva</span>
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={modoGuiaActivo}
+              onClick={alternarModoGuia}
+              title={modoGuiaActivo ? "Desactivar modo guía" : "Activar modo guía"}
+              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
+                modoGuiaActivo ? "bg-[#D81B60]" : "bg-slate-300"
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition duration-200 ease-in-out ${
+                  modoGuiaActivo ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              if (!modoGuiaActivo) {
+                setModoGuiaActivo(true);
+                setMenuGuiaOpen(true);
+              } else {
+                alternarModoGuia();
+              }
+            }}
+            title="Activar / Desactivar Guía interactiva"
+            className={`w-11 h-11 mx-auto rounded-xl flex items-center justify-center transition cursor-pointer ${
+              modoGuiaActivo ? "bg-[#FCE7EF] text-[#D81B60]" : "text-slate-500 hover:bg-slate-50 hover:text-[#1B2A59]"
+            }`}
+          >
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#D81B60] text-white text-[11px] font-extrabold">
+              ?
+            </span>
+          </button>
+        )}
+        {renderPanelMenuGuia()}
+      </div>
+    </div>
+  );
+
+  const renderAppSidebar = () => (
+    <aside
+      className={`fixed inset-y-0 left-0 z-50 h-screen bg-white border-r border-slate-200/90 flex flex-col transition-all duration-300 ease-in-out select-none shadow-2xl lg:sticky lg:top-0 lg:translate-x-0 lg:shadow-none lg:shrink-0 lg:z-30 ${
+        sidebarMovilAbierto ? "translate-x-0 flex w-72" : "-translate-x-full hidden w-72"
+      } ${sidebarColapsado ? "lg:w-[78px]" : "lg:w-72"} lg:flex`}
+    >
+      {sidebarMuestraTexto ? (
+        <div className="px-4 py-4 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <img src={logoLiga} alt="Fundación Liga Contra el Cáncer" className="h-8 w-auto object-contain shrink-0" />
+            <span className="font-bold text-sm tracking-tight text-[#1B2A59] truncate">Liga · PGP</span>
+          </div>
+          <div className="hidden lg:block">{botonColapsarSidebar}</div>
+        </div>
+      ) : (
+        <div className="py-4 px-2 border-b border-slate-100 flex flex-col items-center gap-3 shrink-0">
+          <img src={logoLiga} alt="Fundación Liga Contra el Cáncer" className="h-7 w-auto object-contain" />
+          <div className="hidden lg:block">{botonColapsarSidebar}</div>
+        </div>
+      )}
+
+      {renderBloqueGestionNota()}
+
+      <nav
+        data-tour="tabs-principales"
+        className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-4"
+        aria-label="Navegación principal"
+      >
+        {seccionesSidebar.map((seccion, idxSeccion) => (
+          <div key={seccion.titulo}>
+            {sidebarMuestraTexto ? (
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-3 mb-1.5">
+                {seccion.titulo}
+              </p>
+            ) : (
+              idxSeccion > 0 && <div className="border-t border-slate-100 my-2" aria-hidden="true" />
+            )}
+            <div className="space-y-1">
+              {seccion.items.map((item) => {
+                const activo = vistaActiva === item.vista;
+                const iconKey = item.icono || "file";
+                return (
+                  <button
+                    key={item.vista}
+                    type="button"
+                    data-tour={item.dataTour}
+                    onClick={() => seleccionarVista(item.vista)}
+                    title={item.tooltip}
+                    className={claseItemNavSidebar(activo)}
+                  >
+                    {iconoSidebar(iconKey, activo)}
+                    {sidebarMuestraTexto && <span className="text-sm">{item.label}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        {renderBloqueRecursosGuia()}
+      </nav>
+
+      <div className="border-t border-slate-100 p-3 space-y-2 shrink-0">
+        {sidebarMuestraTexto ? (
+          <div className="px-3 py-2 rounded-xl bg-slate-50/80 flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#1B2A59] truncate">{user?.nombre || "Usuario"}</span>
+            <span
+              className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${
+                esAdminPortal ? "text-[#1B2A59] bg-white" : "text-[#D81B60] bg-[#FCE7EF]"
+              }`}
+            >
+              {esAdminPortal ? "ADMIN" : user?.rol || "LECTOR"}
+            </span>
+          </div>
+        ) : (
+          <div
+            className="w-9 h-9 mx-auto rounded-full bg-[#EEF2FF] text-[#1B2A59] font-bold text-xs flex items-center justify-center"
+            title={`${user?.nombre || "Usuario"} (${esAdminPortal ? "ADMIN" : user?.rol || "LECTOR"})`}
+          >
+            {inicialesUsuario}
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={handleLogout}
+          title="Cerrar sesión"
+          className={
+            sidebarMuestraTexto
+              ? "w-full px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-[#D81B60] hover:bg-[#FFF5F8] flex items-center gap-3 transition cursor-pointer"
+              : "w-11 h-11 mx-auto rounded-xl text-slate-500 hover:text-[#D81B60] hover:bg-[#FFF5F8] flex items-center justify-center transition cursor-pointer"
+          }
+        >
+          {iconoSidebar("logout", false)}
+          {sidebarMuestraTexto && <span>Cerrar sesión</span>}
+        </button>
+      </div>
+    </aside>
+  );
+
   if (!token) {
     return (
       <div className="min-h-screen bg-[#FDF4F6] flex items-center justify-center p-4 md:p-8 relative">
@@ -6346,7 +7258,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FDF7F9] text-slate-800 flex flex-col">
+    <div className="flex min-h-screen bg-[#FDF8FA]">
       {loading && loadingMsg && (
         <div className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-2xl px-8 py-6 max-w-md text-center border border-[#F2C6D4]">
@@ -6357,301 +7269,65 @@ export default function App() {
         </div>
       )}
 
-      <header className="bg-[#1B2A59] text-white border-b-4 border-[#D81B60] px-6 py-3 flex flex-wrap items-center justify-between gap-4 shadow">
-        <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
-          <div className="bg-white px-2.5 py-1 rounded-md shadow-sm shrink-0">
-            <img src={logoLiga} alt="Logo" className="h-6 w-auto object-contain" />
-          </div>
-          <h1 className="text-lg font-bold tracking-tight shrink-0 hidden sm:block">Liga · PGP</h1>
+      <input
+        ref={importExcelInputRef}
+        type="file"
+        accept=".xlsx,.xls"
+        onChange={handleImportExcel}
+        disabled={importBloqueado}
+        className="hidden"
+        aria-hidden="true"
+        tabIndex={-1}
+      />
 
-          <select
-            data-tour="selector-contrato"
-            value={nota?.id_nota || ""}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v) cargarDetalleNota(Number(v));
-            }}
-            className="bg-[#131F44] text-white text-sm px-3 py-1.5 rounded border border-white/20 outline-none max-w-[280px] min-w-[200px]"
-          >
-            <option value="" disabled>
-              -- Selecciona o importa una Nota Técnica --
-            </option>
-            {notasList.map((n) => (
-              <option key={n.id_nota} value={n.id_nota}>
-                {n.consecutivo} - {n.contratante} ({n.especialidad})
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            data-tour="btn-nueva-pestana"
-            onClick={handleNuevaPestana}
-            className="bg-white/15 hover:bg-white/25 text-white border border-white/25 text-xs font-semibold px-3 py-2 rounded transition cursor-pointer shrink-0"
-          >
-            + Nueva Pestaña
-          </button>
-
-          <label
-            data-tour="btn-importar-excel"
-            className={
-              importBloqueado
-                ? "text-white text-xs font-semibold px-3 py-2 rounded transition opacity-45 cursor-not-allowed pointer-events-none bg-emerald-700/60 shrink-0"
-                : "bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded cursor-pointer transition shrink-0"
-            }
-            title={
-              importBloqueado
-                ? "Ya tienes una Nota Técnica activa. Haz clic en '+ Nueva Pestaña' para habilitar la importación de otro Excel."
-                : undefined
-            }
-          >
-            Importar Excel (.xlsx)
-            <input
-              type="file"
-              accept=".xlsx"
-              onChange={handleImportExcel}
-              disabled={importBloqueado}
-              className="hidden"
-            />
-          </label>
-
-          {nota && (
-            <button
-              type="button"
-              data-tour="btn-guardar-cambios"
-              onClick={handleSaveChanges}
-              disabled={guardando}
-              className="bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold px-3 py-2 rounded transition cursor-pointer shrink-0"
-            >
-              {guardando ? "Guardando..." : "Guardar Cambios"}
-            </button>
-          )}
-        </div>
-
+      {sidebarMovilAbierto && (
         <button
           type="button"
-          onClick={() => {
-            destruirGuiaActiva();
-            navegarA("/documentacion");
-          }}
-          title="Leer Manual de Usuario y Documentación Técnica (/documentacion)"
-          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-[#D81B60] border border-white/20 hover:border-[#F48FB1] text-white text-xs font-semibold transition cursor-pointer shrink-0"
+          aria-label="Cerrar menú"
+          className="fixed inset-0 z-40 lg:hidden bg-slate-900/40 backdrop-blur-[1px] cursor-default"
+          onClick={() => setSidebarMovilAbierto(false)}
+        />
+      )}
+
+      {!sidebarMovilAbierto && (
+        <button
+          type="button"
+          className="lg:hidden fixed top-3 left-3 z-20 w-10 h-10 rounded-xl bg-white border border-slate-200/90 shadow-md text-[#1B2A59] flex items-center justify-center cursor-pointer hover:border-[#F2C6D4] hover:bg-[#FFF5F8]"
+          aria-label="Abrir menú de navegación"
+          onClick={() => setSidebarMovilAbierto(true)}
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="w-4 h-4 shrink-0"
-          >
-            <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
-            <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+          <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M4 6h16M4 12h16M4 18h16" />
           </svg>
-          <span className="hidden md:inline">Documentación</span>
         </button>
+      )}
 
-        <div ref={menuGuiaRef} className="relative ml-auto mr-3">
-          <div
-            className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg border transition ${
-              modoGuiaActivo
-                ? "bg-[#D81B60]/20 border-[#F48FB1] text-white"
-                : "bg-white/10 border-white/20 text-slate-200 hover:bg-white/15"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                if (!modoGuiaActivo) {
-                  setModoGuiaActivo(true);
-                  setMenuGuiaOpen(true);
-                } else {
-                  setMenuGuiaOpen((prev) => !prev);
-                }
-              }}
-              className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
-              title="Activar o abrir la guía interactiva paso a paso"
-            >
-              <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#D81B60] text-white text-[10px] font-extrabold">
-                ?
-              </span>
-              <span>Guía</span>
-            </button>
+      {renderAppSidebar()}
 
-            <button
-              type="button"
-              role="switch"
-              aria-checked={modoGuiaActivo}
-              onClick={() => {
-                const siguiente = !modoGuiaActivo;
-                setModoGuiaActivo(siguiente);
-                if (siguiente) {
-                  setMenuGuiaOpen(true);
-                } else {
-                  setMenuGuiaOpen(false);
-                  destruirGuiaActiva();
-                }
-              }}
-              title={modoGuiaActivo ? "Desactivar modo guía" : "Activar modo guía"}
-              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out ${
-                modoGuiaActivo ? "bg-[#D81B60]" : "bg-slate-500/70"
-              }`}
-            >
-              <span
-                className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition duration-200 ease-in-out ${
-                  modoGuiaActivo ? "translate-x-4" : "translate-x-0"
-                }`}
-              />
-            </button>
-          </div>
-
-          {modoGuiaActivo && menuGuiaOpen && (
-            <div className="absolute right-0 mt-2 w-80 bg-white border border-[#F2C6D4] rounded-2xl shadow-2xl z-50 overflow-hidden text-slate-800">
-              <div className="bg-[#1B2A59] px-4 py-3 text-white flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-extrabold tracking-wide uppercase text-[#F48FB1]">
-                    Documentación Interactiva
-                  </p>
-                  <p className="text-xs text-slate-200 mt-0.5">Elige qué parte de la app deseas explorar</p>
-                </div>
-                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#D81B60] text-white">
-                  ACTIVO
-                </span>
-              </div>
-
-              <div className="p-2.5 space-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuGuiaOpen(false);
-                    iniciarTourGuia("COMPLETO", {
-                      irANotaTecnica: () => setVistaActiva("NOTA_TECNICA"),
-                      irAPacientesPgp: () => setVistaActiva("PACIENTES_PGP"),
-                      irAConsolidadoMensual: () => setSubVistaPgp("MENSUAL"),
-                      irADetallePacientes: () => setSubVistaPgp("DETALLE"),
-                      expandirPrimerAgrupador: expandirPrimerAgrupadorTour,
-                    });
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-xl bg-[#FCE7EF] hover:bg-[#FAD1E1] border border-[#F2C6D4] transition cursor-pointer"
-                >
-                  <p className="text-xs font-extrabold text-[#D81B60]">★ Recorrido Completo (Paso a Paso)</p>
-                  <p className="text-[11px] text-slate-600 mt-0.5">
-                    Explica toda la app desde contratos y creación de CUPS hasta filtros y gráficas.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuGuiaOpen(false);
-                    iniciarTourGuia("HEADER");
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
-                >
-                  <p className="text-xs font-bold text-[#1B2A59]">1. Barra Superior, Contratos y Excel</p>
-                  <p className="text-[11px] text-slate-500">Cambio de EPS, nuevas pestañas, importación y guardado.</p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuGuiaOpen(false);
-                    iniciarTourGuia("NOTA_TECNICA", {
-                      irANotaTecnica: () => setVistaActiva("NOTA_TECNICA"),
-                      expandirPrimerAgrupador: expandirPrimerAgrupadorTour,
-                    });
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
-                >
-                  <p className="text-xs font-bold text-[#1B2A59]">2. Nota Técnica, + CUPS y Cotizaciones</p>
-                  <p className="text-[11px] text-slate-500">
-                    KPIs, niveles 1/2, creación de CUPS, estado OK y observaciones.
-                  </p>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuGuiaOpen(false);
-                    iniciarTourGuia("PACIENTES_PGP", {
-                      irAPacientesPgp: () => setVistaActiva("PACIENTES_PGP"),
-                      irAConsolidadoMensual: () => setSubVistaPgp("MENSUAL"),
-                      irADetallePacientes: () => setSubVistaPgp("DETALLE"),
-                    });
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
-                >
-                  <p className="text-xs font-bold text-[#1B2A59]">3. Filtros PGP, CIE-10 y Gráficas</p>
-                  <p className="text-[11px] text-slate-500">
-                    Fechas, filtros excluyentes, consolidado mensual y ranking.
-                  </p>
-                </button>
-              </div>
-
-              <div className="px-3 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
-                <span className="text-[11px] text-slate-500">Apaga el switch para ocultar la guía</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModoGuiaActivo(false);
-                    setMenuGuiaOpen(false);
-                    destruirGuiaActiva();
-                  }}
-                  className="text-[11px] font-bold text-[#D81B60] hover:underline cursor-pointer"
-                >
-                  Desactivar
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          <span className="text-xs text-white/85 flex items-center gap-1.5 flex-wrap">
-            <span>{user?.nombre}</span>
-            {(user?.portal_rol === "admin" || user?.rol === "ADMIN") && (
-              <span className="px-2 py-0.5 rounded bg-white/20 text-[10px] font-bold uppercase tracking-wide text-amber-100">
-                ADMIN
-              </span>
-            )}
-            {user?.rol && user?.portal_rol !== "admin" && user?.rol !== "ADMIN" && (
-              <span className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-semibold uppercase tracking-wide">
-                {user.rol}
-              </span>
-            )}
-          </span>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="text-xs bg-red-600/80 hover:bg-red-600 px-2.5 py-1.5 rounded cursor-pointer"
-          >
-            Salir
-          </button>
-        </div>
-      </header>
-
-      {!nota || !calculos ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+      <div className="flex-1 min-w-0 flex flex-col text-slate-800">
+        {!nota || !calculos ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#FDF8FA]">
           <div className="max-w-lg w-full bg-white border border-[#F2C6D4] rounded-2xl shadow-sm p-8 space-y-4">
             <p className="text-[#1B2A59] text-sm leading-relaxed">
-              Listo para cargar una nueva Nota Técnica. Usa el botón &quot;Importar Excel (.xlsx)&quot; en la barra
-              superior o selecciona una nota existente en el listado.
+              Listo para cargar una nueva Nota Técnica. Usa &quot;Importar Excel&quot; en el menú lateral o selecciona
+              una nota existente en el selector del mismo menú.
             </p>
             {!importBloqueado && (
-              <label className="inline-block bg-[#D81B60] hover:bg-[#B81450] text-white text-xs font-semibold px-4 py-2.5 rounded-md cursor-pointer transition shadow-sm">
+              <button
+                type="button"
+                onClick={() => importExcelInputRef.current?.click()}
+                className="inline-block bg-[#D81B60] hover:bg-[#B81450] text-white text-xs font-semibold px-4 py-2.5 rounded-md cursor-pointer transition shadow-sm"
+              >
                 Seleccionar archivo Excel (.xlsx)
-                <input type="file" accept=".xlsx" onChange={handleImportExcel} className="hidden" />
-              </label>
+              </button>
             )}
             {loading && !nota && (
               <p className="text-sm text-slate-500">Cargando...</p>
             )}
           </div>
         </div>
-      ) : (
-        <main className="p-4 space-y-4 max-w-[1600px] w-full mx-auto">
+        ) : (
+        <main className="flex-1 overflow-auto p-4 space-y-4 max-w-[1600px] w-full mx-auto bg-[#FDF8FA]">
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-white p-4 rounded-lg shadow-sm border border-slate-200">
             <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-xs">
               <div>
@@ -6743,73 +7419,6 @@ export default function App() {
                 </div>
               </div>
             </div>
-          </section>
-
-          <section
-            data-tour="tabs-principales"
-            className="flex flex-wrap gap-2 bg-white border border-[#F2C6D4] rounded-lg px-4 py-3 shadow-sm"
-          >
-            <button
-              type="button"
-              onClick={() => setVistaActiva("NOTA_TECNICA")}
-              className={
-                vistaActiva === "NOTA_TECNICA"
-                  ? "text-xs font-semibold px-4 py-2 rounded-lg bg-[#D81B60] text-white cursor-pointer"
-                  : "text-xs font-semibold px-4 py-2 rounded-lg bg-[#FCE7EF] text-[#1B2A59] border border-[#F2C6D4] hover:bg-[#FDF7F9] cursor-pointer"
-              }
-            >
-              Nota Técnica (CUPS y Tarifas)
-            </button>
-            <button
-              type="button"
-              data-tour="tab-pacientes-pgp"
-              onClick={() => setVistaActiva("PACIENTES_PGP")}
-              className={
-                vistaActiva === "PACIENTES_PGP"
-                  ? "text-xs font-semibold px-4 py-2 rounded-lg bg-[#D81B60] text-white cursor-pointer"
-                  : "text-xs font-semibold px-4 py-2 rounded-lg bg-[#FCE7EF] text-[#1B2A59] border border-[#F2C6D4] hover:bg-[#FDF7F9] cursor-pointer"
-              }
-            >
-              Ver Datos / Pacientes PGP · {nota.contratante}
-            </button>
-            <button
-              type="button"
-              onClick={() => setVistaActiva("COMPARATIVO_PGP")}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
-                vistaActiva === "COMPARATIVO_PGP"
-                  ? "bg-[#D81B60] text-white shadow-md shadow-[#D81B60]/20"
-                  : "bg-[#FCE7EF] text-[#1B2A59] hover:bg-[#F8D0E0]"
-              }`}
-            >
-              <span>Comparativo y Alertas PGP</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                compSrvMesAutoRef.current = false;
-                setVistaActiva("COMPARATIVO_SERVICIOS");
-              }}
-              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
-                vistaActiva === "COMPARATIVO_SERVICIOS"
-                  ? "bg-[#D81B60] text-white shadow-md shadow-[#D81B60]/20"
-                  : "bg-[#FCE7EF] text-[#1B2A59] hover:bg-[#F8D0E0]"
-              }`}
-            >
-              <span>Comparativo Servicios Específicos</span>
-            </button>
-            {esAdmin && (
-              <button
-                type="button"
-                onClick={() => setVistaActiva("USUARIOS")}
-                className={
-                  vistaActiva === "USUARIOS"
-                    ? "text-xs font-semibold px-4 py-2 rounded-lg bg-[#D81B60] text-white cursor-pointer"
-                    : "text-xs font-semibold px-4 py-2 rounded-lg bg-[#FCE7EF] text-[#1B2A59] border border-[#F2C6D4] hover:bg-[#FDF7F9] cursor-pointer"
-                }
-              >
-                Gestión de Usuarios
-              </button>
-            )}
           </section>
 
           {vistaActiva === "USUARIOS" && esAdmin && renderVistaGestionUsuarios()}
@@ -7210,7 +7819,9 @@ export default function App() {
           </>
           )}
         </main>
-      )}
+        )}
+
+      </div>
 
       {detalleServicioModal && (
         <div
