@@ -14,7 +14,11 @@ import {
 } from "recharts";
 import faviconSvg from "../IMG/logo.svg";
 import logoLiga from "../IMG/logo.png";
-import { iniciarTourGuia, destruirGuiaActiva } from "./utils/guiaInteractiva";
+import {
+  iniciarTourGuia,
+  destruirGuiaActiva,
+  tourTipoDesdeVista,
+} from "./utils/guiaInteractiva";
 import DocumentacionPage from "./pages/DocumentacionPage";
 import { DESTINOS_APP } from "./data/documentacionData";
 
@@ -1248,12 +1252,24 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, rutaActual]);
 
+  const finalizarModoGuia = useCallback(() => {
+    setModoGuiaActivo(false);
+    setMenuGuiaOpen(false);
+  }, []);
+
   const callbacksTourGuia = useMemo(
     () => ({
       irANotaTecnica: () => setVistaActiva("NOTA_TECNICA"),
       irAPacientesPgp: () => setVistaActiva("PACIENTES_PGP"),
+      irAComparativoPgp: () => setVistaActiva("COMPARATIVO_PGP"),
+      irAComparativoServicios: () => setVistaActiva("COMPARATIVO_SERVICIOS"),
+      irADivisionMensual: () => setVistaActiva("DIVISION_MENSUAL_DIA"),
+      irAMatrizDivision: () => setSubVistaDivision("MATRIZ"),
+      irAUsuarios: () => setVistaActiva("USUARIOS"),
       irAConsolidadoMensual: () => setSubVistaPgp("MENSUAL"),
       irADetallePacientes: () => setSubVistaPgp("DETALLE"),
+      esAdmin,
+      onTourFinish: finalizarModoGuia,
       expandirPrimerAgrupador: () => {
         if (nota?.agrupadores?.length > 0) {
           const primerId = nota.agrupadores[0].id_agrupador;
@@ -1261,8 +1277,13 @@ export default function App() {
         }
       },
     }),
-    [nota?.agrupadores]
+    [nota?.agrupadores, esAdmin, finalizarModoGuia]
   );
+
+  const iniciarTourVistaActual = useCallback(() => {
+    const tipo = tourTipoDesdeVista(vistaActiva);
+    iniciarTourGuia(tipo, callbacksTourGuia);
+  }, [vistaActiva, callbacksTourGuia]);
 
   const manejarNavegacionDesdeDocs = useCallback(
     (destino, opciones = {}) => {
@@ -3311,7 +3332,10 @@ export default function App() {
           </div>
         )}
 
-        <section className="bg-white border border-[#F2C6D4] rounded-xl p-5 shadow-sm space-y-3">
+        <section
+          data-tour="usuarios-panel"
+          className="bg-white border border-[#F2C6D4] rounded-xl p-5 shadow-sm space-y-3"
+        >
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lg font-extrabold text-[#1B2A59]">Administración de Usuarios del Portal</h2>
             <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#EEF2FF] text-[#1B2A59]">
@@ -3917,6 +3941,7 @@ export default function App() {
           <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
             <button
               type="button"
+              data-tour="div-kpis-toggle"
               onClick={() => setMostrarTarjetasDivision((p) => !p)}
               className={
                 mostrarTarjetasDivision
@@ -3926,7 +3951,10 @@ export default function App() {
             >
               {mostrarTarjetasDivision ? "Ocultar tarjetas" : "Mostrar tarjetas"}
             </button>
-            <div className="flex flex-wrap items-center gap-2 justify-end flex-1">
+            <div
+              data-tour="div-contexto-bar"
+              className="flex flex-wrap items-center gap-2 justify-end flex-1"
+            >
               <span className="text-xs font-semibold text-[#1B2A59] bg-[#FCE7EF]/60 border border-[#F2C6D4] px-3 py-2 rounded-full">
                 {pillContexto}
               </span>
@@ -3976,7 +4004,7 @@ export default function App() {
         </section>
 
         <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
-          <div className="flex flex-col lg:flex-row lg:items-end gap-3">
+          <div data-tour="div-filtros-bar" className="flex flex-col lg:flex-row lg:items-end gap-3">
             <div className="w-full lg:w-[86px] shrink-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
               <input
@@ -4240,7 +4268,7 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex flex-wrap gap-2 mt-4">
+          <div data-tour="div-subvistas" className="flex flex-wrap gap-2 mt-4">
             {[
               { id: "AGRUPADOR", label: "1. División por Agrupador" },
               { id: "SERVICIOS", label: "2. División por Servicio (CUPS)" },
@@ -4431,7 +4459,10 @@ export default function App() {
                   {subtituloEscalaMatriz[escalaMatrizDivision] || subtituloEscalaMatriz.MENSUAL}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
+              <div
+                data-tour="div-matriz-escala"
+                className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl shrink-0"
+              >
                 {escalaOpciones.map((op) => (
                   <button
                     key={op.id}
@@ -4586,7 +4617,10 @@ export default function App() {
       <>
         <div className="space-y-4">
           <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
-            <div className="flex flex-col lg:flex-row lg:items-end gap-2.5">
+            <div
+              data-tour="comp-srv-filtros-bar"
+              className="flex flex-col lg:flex-row lg:items-end gap-2.5"
+            >
               <div className="w-full lg:w-[86px] shrink-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
                 <input
@@ -4797,24 +4831,26 @@ export default function App() {
                   Comparación por código CUPS entre techo contractual y ejecución real
                 </p>
               </div>
-              {mostrarGraficaCompServ ? (
-                <button
-                  type="button"
-                  onClick={() => setMostrarGraficaCompServ(false)}
-                  className="bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
-                >
-                  <span>Ocultar gráfica</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setMostrarGraficaCompServ(true)}
-                  className="animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
-                >
-                  {indicadorPulseGraficaPgp}
-                  <span>Mostrar gráfica</span>
-                </button>
-              )}
+              <div data-tour="comp-srv-grafica-toggle">
+                {mostrarGraficaCompServ ? (
+                  <button
+                    type="button"
+                    onClick={() => setMostrarGraficaCompServ(false)}
+                    className="bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+                  >
+                    <span>Ocultar gráfica</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMostrarGraficaCompServ(true)}
+                    className="animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+                  >
+                    {indicadorPulseGraficaPgp}
+                    <span>Mostrar gráfica</span>
+                  </button>
+                )}
+              </div>
             </div>
             {mostrarGraficaCompServ &&
               (datosGraficaCompServ.length === 0 ? (
@@ -4860,7 +4896,7 @@ export default function App() {
               ))}
           </section>
 
-          <div className="flex flex-wrap gap-2">
+          <div data-tour="comp-srv-subvistas" className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => setSubVistaComparativoServicios("DETALLE")}
@@ -5116,7 +5152,7 @@ export default function App() {
       <div className="space-y-4">
         <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
-            <div>
+            <div data-tour="comp-kpis-toggle">
               {mostrarKpisComparativo ? (
                 <button
                   type="button"
@@ -5152,6 +5188,7 @@ export default function App() {
             <div className="flex items-center gap-2.5 flex-wrap justify-end">
               <button
                 type="button"
+                data-tour="comp-alertas-btn"
                 onClick={() => setDrawerAlertasOpen(true)}
                 className="bg-[#FFF5F8] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4] font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer"
               >
@@ -5178,6 +5215,7 @@ export default function App() {
               </button>
               <button
                 type="button"
+                data-tour="comp-actualizar-btn"
                 onClick={() => {
                   limpiarCachePgpCliente();
                   cargarComparativoPgp(undefined, undefined, undefined, true);
@@ -5201,7 +5239,10 @@ export default function App() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end">
+          <div
+            data-tour="comp-filtros-bar"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end"
+          >
             <div className="lg:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
               <input
@@ -5427,7 +5468,11 @@ export default function App() {
                 </div>
               )}
             </div>
-            <div ref={dropdownCompAgrupadorRef} className="relative lg:col-span-3">
+            <div
+              ref={dropdownCompAgrupadorRef}
+              data-tour="comp-filtro-agrupador"
+              className="relative lg:col-span-3"
+            >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
               <button
                 type="button"
@@ -5571,26 +5616,28 @@ export default function App() {
               </p>
             </div>
 
-            {mostrarGraficaComparativo ? (
-              <button
-                type="button"
-                onClick={() => setMostrarGraficaComparativo(false)}
-                title="Ocultar gráfica comparativa"
-                className="bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
-              >
-                <span>Ocultar gráfica</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setMostrarGraficaComparativo(true)}
-                title="Mostrar gráfica comparativa"
-                className="animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
-              >
-                {indicadorPulseGraficaPgp}
-                <span>Mostrar gráfica</span>
-              </button>
-            )}
+            <div data-tour="comp-grafica-toggle">
+              {mostrarGraficaComparativo ? (
+                <button
+                  type="button"
+                  onClick={() => setMostrarGraficaComparativo(false)}
+                  title="Ocultar gráfica comparativa"
+                  className="bg-slate-50 hover:bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+                >
+                  <span>Ocultar gráfica</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setMostrarGraficaComparativo(true)}
+                  title="Mostrar gráfica comparativa"
+                  className="animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-2 transition cursor-pointer shrink-0"
+                >
+                  {indicadorPulseGraficaPgp}
+                  <span>Mostrar gráfica</span>
+                </button>
+              )}
+            </div>
           </div>
           {mostrarGraficaComparativo &&
             (datosGraficaComparativo.length === 0 ? (
@@ -5630,7 +5677,7 @@ export default function App() {
             ))}
         </section>
 
-        <div className="flex flex-wrap gap-2">
+        <div data-tour="comp-subvistas" className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setSubVistaComparativo("DETALLE")}
@@ -6660,7 +6707,7 @@ export default function App() {
           </div>
         </section>
 
-        <section className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <section data-tour="kpis-pacientes-pgp" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Pacientes atendidos</p>
             <p className="text-2xl font-bold text-[#1B2A59] mt-1">
@@ -6691,6 +6738,7 @@ export default function App() {
               <h3 className="text-sm font-bold text-[#1B2A59]">Gráficas del consolidado mensual</h3>
               <button
                 type="button"
+                data-tour="btn-toggle-graficas-pgp"
                 onClick={() => setMostrarGraficasPgp((v) => !v)}
                 className={claseBotonToggleGraficaPgp(mostrarGraficasPgp)}
               >
@@ -7930,6 +7978,8 @@ export default function App() {
             vista: "NOTA_TECNICA",
             label: "Nota Técnica",
             tooltip: "CUPS y Tarifas",
+            dataTour: "tab-nota-tecnica",
+            icono: "file",
           },
         ],
       },
@@ -7949,6 +7999,7 @@ export default function App() {
             vista: "COMPARATIVO_PGP",
             label: "Comparativo y Alertas",
             tooltip: "Comparativo y Alertas PGP",
+            dataTour: "tab-comparativo-pgp",
             icono: "chart",
           },
           {
@@ -7956,6 +8007,7 @@ export default function App() {
             vista: "COMPARATIVO_SERVICIOS",
             label: "Servicios Específicos",
             tooltip: "Comparativo Servicios Específicos",
+            dataTour: "tab-comparativo-servicios",
             icono: "layers",
           },
           {
@@ -7963,6 +8015,7 @@ export default function App() {
             vista: "DIVISION_MENSUAL_DIA",
             label: "División Mensual / Día",
             tooltip: "División mensual, semanal y diaria vs ejecutado",
+            dataTour: "tab-division-mensual",
             icono: "calendar",
           },
         ],
@@ -7977,6 +8030,7 @@ export default function App() {
             vista: "USUARIOS",
             label: "Usuarios",
             tooltip: "Gestión de Usuarios",
+            dataTour: "tab-usuarios",
             icono: "usercog",
           },
         ],
@@ -7987,12 +8041,22 @@ export default function App() {
 
   const alternarModoGuia = () => {
     const siguiente = !modoGuiaActivo;
-    setModoGuiaActivo(siguiente);
     if (siguiente) {
-      setMenuGuiaOpen(true);
+      if (sidebarColapsado) {
+        setSidebarColapsado(false);
+        try {
+          localStorage.setItem("pgp_sidebar_colapsado", "false");
+        } catch {
+          /* ignore */
+        }
+      }
+      setModoGuiaActivo(true);
+      setMenuGuiaOpen(false);
+      window.setTimeout(() => iniciarTourVistaActual(), 360);
     } else {
       setMenuGuiaOpen(false);
       destruirGuiaActiva();
+      setModoGuiaActivo(false);
     }
   };
 
@@ -8006,16 +8070,35 @@ export default function App() {
           </div>
           <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#D81B60] text-white">ACTIVO</span>
         </div>
-        <div className="p-2.5 space-y-1.5 max-h-[50vh] overflow-y-auto">
+        <div className="p-2.5 space-y-1.5 max-h-[50vh] overflow-y-auto overflow-x-hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("SIDEBAR", callbacksTourGuia);
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+          >
+            <p className="text-xs font-bold text-[#1B2A59]">0. Menú lateral y contratos</p>
+            <p className="text-[11px] text-slate-500">Selector, pestañas, navegación y guía.</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourVistaActual();
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl bg-[#FCE7EF] border border-[#F2C6D4] transition cursor-pointer"
+          >
+            <p className="text-xs font-extrabold text-[#D81B60]">▶ Recorrido de la vista actual</p>
+            <p className="text-[11px] text-slate-600 mt-0.5">Tour contextual según la pantalla abierta.</p>
+          </button>
           <button
             type="button"
             onClick={() => {
               setMenuGuiaOpen(false);
               iniciarTourGuia("COMPLETO", {
-                irANotaTecnica: () => setVistaActiva("NOTA_TECNICA"),
-                irAPacientesPgp: () => setVistaActiva("PACIENTES_PGP"),
-                irAConsolidadoMensual: () => setSubVistaPgp("MENSUAL"),
-                irADetallePacientes: () => setSubVistaPgp("DETALLE"),
+                ...callbacksTourGuia,
                 expandirPrimerAgrupador: expandirPrimerAgrupadorTour,
               });
             }}
@@ -8030,19 +8113,8 @@ export default function App() {
             type="button"
             onClick={() => {
               setMenuGuiaOpen(false);
-              iniciarTourGuia("HEADER");
-            }}
-            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
-          >
-            <p className="text-xs font-bold text-[#1B2A59]">1. Menú lateral, Contratos y Excel</p>
-            <p className="text-[11px] text-slate-500">Cambio de EPS, nuevas pestañas, importación y guardado.</p>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMenuGuiaOpen(false);
               iniciarTourGuia("NOTA_TECNICA", {
-                irANotaTecnica: () => setVistaActiva("NOTA_TECNICA"),
+                ...callbacksTourGuia,
                 expandirPrimerAgrupador: expandirPrimerAgrupadorTour,
               });
             }}
@@ -8055,17 +8127,59 @@ export default function App() {
             type="button"
             onClick={() => {
               setMenuGuiaOpen(false);
-              iniciarTourGuia("PACIENTES_PGP", {
-                irAPacientesPgp: () => setVistaActiva("PACIENTES_PGP"),
-                irAConsolidadoMensual: () => setSubVistaPgp("MENSUAL"),
-                irADetallePacientes: () => setSubVistaPgp("DETALLE"),
-              });
+              iniciarTourGuia("PACIENTES_PGP", callbacksTourGuia);
             }}
             className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
           >
-            <p className="text-xs font-bold text-[#1B2A59]">3. Filtros PGP, CIE-10 y Gráficas</p>
-            <p className="text-[11px] text-slate-500">Fechas, filtros excluyentes, consolidado mensual y ranking.</p>
+            <p className="text-xs font-bold text-[#1B2A59]">3. Datos y Pacientes PGP</p>
+            <p className="text-[11px] text-slate-500">Filtros reactivos, CUPS↔Servicio, KPIs y gráficas colapsables.</p>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("COMPARATIVO_PGP", callbacksTourGuia);
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+          >
+            <p className="text-xs font-bold text-[#1B2A59]">4. Comparativo y Alertas</p>
+            <p className="text-[11px] text-slate-500">Tarjetas, alertas, agrupador buscable y matriz anual.</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("COMPARATIVO_SERVICIOS", callbacksTourGuia);
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+          >
+            <p className="text-xs font-bold text-[#1B2A59]">5. Servicios Específicos (CUPS)</p>
+            <p className="text-[11px] text-slate-500">Filtros en línea, Top 15 y tabla paginada.</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuGuiaOpen(false);
+              iniciarTourGuia("DIVISION_MENSUAL_DIA", callbacksTourGuia);
+            }}
+            className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+          >
+            <p className="text-xs font-bold text-[#1B2A59]">6. División Mensual / Día</p>
+            <p className="text-[11px] text-slate-500">Prorrateo ÷2, ÷4, ÷días y matriz Ene–Dic.</p>
+          </button>
+          {esAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setMenuGuiaOpen(false);
+                iniciarTourGuia("USUARIOS", callbacksTourGuia);
+              }}
+              className="w-full text-left px-3 py-2 rounded-xl hover:bg-slate-50 border border-transparent hover:border-slate-200 transition cursor-pointer"
+            >
+              <p className="text-xs font-bold text-[#1B2A59]">7. Usuarios (Admin)</p>
+              <p className="text-[11px] text-slate-500">Control de accesos intranet.</p>
+            </button>
+          )}
         </div>
         <div className="px-3 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
           <span className="text-[11px] text-slate-500">Apaga el switch para ocultar la guía</span>
@@ -8098,7 +8212,10 @@ export default function App() {
   const renderBloqueGestionNota = () => {
     if (sidebarMuestraTexto) {
       return (
-        <div className="px-3 py-3 border-b border-slate-100 bg-slate-50/60 space-y-2.5">
+        <div
+          data-tour="bloque-gestion-nota"
+          className="px-3 py-3 border-b border-slate-100 bg-slate-50/60 space-y-2.5"
+        >
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">NOTA TÉCNICA ACTIVA</p>
           <select
             data-tour="selector-contrato"
@@ -8155,7 +8272,10 @@ export default function App() {
       );
     }
     return (
-      <div className="py-2.5 px-2 border-b border-slate-100 flex flex-col items-center gap-2">
+      <div
+        data-tour="bloque-gestion-nota"
+        className="py-2.5 px-2 border-b border-slate-100 flex flex-col items-center gap-2"
+      >
         <button
           type="button"
           title="Cambiar Nota Técnica"
@@ -8211,6 +8331,7 @@ export default function App() {
       {!sidebarMuestraTexto && <div className="border-t border-slate-100 my-2" aria-hidden="true" />}
       <button
         type="button"
+        data-tour="nav-documentacion"
         onClick={irADocumentacion}
         title="Leer Manual de Usuario y Documentación Técnica"
         className={claseItemNavSidebar(false)}
@@ -8220,13 +8341,15 @@ export default function App() {
       </button>
       <div ref={menuGuiaRef} className="relative">
         {sidebarMuestraTexto ? (
-          <div className="px-3 py-2 rounded-xl border border-slate-200/80 bg-white flex items-center justify-between gap-2">
+          <div
+            data-tour="guia-interactiva-switch"
+            className="px-3 py-2 rounded-xl border border-slate-200/80 bg-white flex items-center justify-between gap-2"
+          >
             <button
               type="button"
               onClick={() => {
                 if (!modoGuiaActivo) {
-                  setModoGuiaActivo(true);
-                  setMenuGuiaOpen(true);
+                  alternarModoGuia();
                 } else {
                   setMenuGuiaOpen((prev) => !prev);
                 }
@@ -8307,7 +8430,7 @@ export default function App() {
 
       <nav
         data-tour="tabs-principales"
-        className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-4"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-3 space-y-4"
         aria-label="Navegación principal"
       >
         {seccionesSidebar.map((seccion, idxSeccion) => (

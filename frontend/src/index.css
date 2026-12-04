@@ -8,10 +8,26 @@ body,
   height: 100%;
 }
 
+html,
+body {
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
 body {
   margin: 0;
   font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.driver-popover {
+  z-index: 100000 !important;
+  border-radius: 16px !important;
+}
+
+.driver-active-element,
+.driver-overlay {
+  max-width: 100vw;
 }
 
 .custom-scrollbar::-webkit-scrollbar {

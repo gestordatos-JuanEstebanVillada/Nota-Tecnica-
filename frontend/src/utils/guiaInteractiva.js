@@ -14,22 +14,67 @@ export function destruirGuiaActiva() {
   }
 }
 
+function elementoTourVisible(selector) {
+  if (!selector) return true;
+  const el = document.querySelector(selector);
+  if (!el) return false;
+  const style = window.getComputedStyle(el);
+  if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+    return false;
+  }
+  const rect = el.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return false;
+  if (el.offsetParent !== null) return true;
+  return style.position === "fixed" || style.position === "sticky";
+}
+
+function filtrarPasosVisibles(steps) {
+  return steps.filter((s) => !s.element || elementoTourVisible(s.element));
+}
+
+export function tourTipoDesdeVista(vista) {
+  switch (vista) {
+    case "NOTA_TECNICA":
+      return "NOTA_TECNICA";
+    case "PACIENTES_PGP":
+      return "PACIENTES_PGP";
+    case "COMPARATIVO_PGP":
+      return "COMPARATIVO_PGP";
+    case "COMPARATIVO_SERVICIOS":
+      return "COMPARATIVO_SERVICIOS";
+    case "DIVISION_MENSUAL_DIA":
+      return "DIVISION_MENSUAL_DIA";
+    case "USUARIOS":
+      return "USUARIOS";
+    default:
+      return "SIDEBAR";
+  }
+}
+
 export function iniciarTourGuia(tipoTour, callbacks = {}) {
   const {
     irANotaTecnica,
     irAPacientesPgp,
     irAConsolidadoMensual,
     irADetallePacientes,
+    irAComparativoPgp,
+    irAComparativoServicios,
+    irADivisionMensual,
+    irAMatrizDivision,
+    irAUsuarios,
     expandirPrimerAgrupador,
+    esAdmin = false,
     onTourFinish,
   } = callbacks;
 
   destruirGuiaActiva();
 
   const crearDriver = (steps) => {
-    const stepsValidos = steps.filter(
-      (s) => !s.element || document.querySelector(s.element) || s.dinamico
-    );
+    const stepsValidos = filtrarPasosVisibles(steps);
+    if (stepsValidos.length === 0) {
+      if (onTourFinish) onTourFinish();
+      return null;
+    }
     const d = driver({
       showProgress: true,
       progressText: "Paso {{current}} de {{total}}",
@@ -55,269 +100,322 @@ export function iniciarTourGuia(tipoTour, callbacks = {}) {
     return d;
   };
 
-  const pasosHeader = [
-    {
-      element: '[data-tour="selector-contrato"]',
-      popover: {
-        title: "1. Selector de Contrato / EPS",
-        description:
-          "Aquí eliges la Nota Técnica activa (por ejemplo, EPS Sanitas Contributivo/Subsidiado u otras EPS). Al cambiar de contrato se cargan automáticamente sus agrupadores, tarifas y datos PGP.",
-        side: "bottom",
-        align: "start",
-      },
-    },
-    {
-      element: '[data-tour="btn-nueva-pestana"]',
-      popover: {
-        title: "2. Crear Nuevo Contrato (+ Nueva Pestaña)",
-        description:
-          "Permite crear una nueva pestaña de Nota Técnica desde cero indicando el código de contrato, EPS, NIT y vigencia sin afectar los contratos existentes.",
-        side: "bottom",
-        align: "start",
-      },
-    },
-    {
-      element: '[data-tour="btn-importar-excel"]',
-      popover: {
-        title: "3. Importar Plantilla Excel (.xlsx)",
-        description:
-          "Carga o actualiza la estructura base de la Nota Técnica desde el archivo oficial de Excel, respetando agrupadores, frecuencias, valores unitarios y fórmulas.",
-        side: "bottom",
-        align: "start",
-      },
-    },
-    {
-      element: '[data-tour="btn-guardar-cambios"]',
-      popover: {
-        title: "4. Guardar Cambios en Base de Datos",
-        description:
-          "Persiste en Oracle todas tus modificaciones: nuevos procedimientos CUPS, cambios de frecuencia/tarifa, estados de Cotización, observaciones y cláusulas.",
-        side: "bottom",
-        align: "center",
-      },
-    },
+  const pasoNav = (selector, titulo, descripcion, side = "right") => ({
+    element: selector,
+    popover: { title: titulo, description: descripcion, side, align: "start" },
+  });
+
+  const pasosGestionContrato = [
+    pasoNav(
+      '[data-tour="bloque-gestion-nota"]',
+      "Nota Técnica activa",
+      "Selector de contrato, <b>+ Nueva Pestaña</b>, <b>Importar Excel</b> y <b>Guardar Cambios</b> viven en el menú lateral (ya no en la barra superior)."
+    ),
+    pasoNav(
+      '[data-tour="selector-contrato"]',
+      "Selector de Contrato / EPS",
+      "Elige la Nota Técnica activa. Al cambiar se cargan agrupadores, tarifas y datos PGP del contrato."
+    ),
+    pasoNav(
+      '[data-tour="btn-nueva-pestana"]',
+      "+ Nueva Pestaña",
+      "Crea otra nota sin borrar las existentes. Necesario antes de importar un Excel distinto si ya hay una nota cargada."
+    ),
+    pasoNav(
+      '[data-tour="btn-importar-excel"]',
+      "Importar Excel",
+      "Carga la plantilla oficial <code>.xlsx</code> hacia tablas <code>NT_*</code>."
+    ),
+    pasoNav(
+      '[data-tour="btn-guardar-cambios"]',
+      "Guardar Cambios",
+      "Persiste en Oracle población, CUPS, frecuencias, estados y observaciones.",
+      "bottom"
+    ),
   ];
 
+  const pasosNavSidebar = [
+    pasoNav(
+      '[data-tour="tabs-principales"]',
+      "Navegación AUDITORÍA PGP",
+      "Accede a <b>Datos y Pacientes</b>, <b>Comparativo y Alertas</b>, <b>Servicios Específicos</b> y la nueva <b>División Mensual / Día</b>.",
+      "right"
+    ),
+    pasoNav(
+      '[data-tour="tab-nota-tecnica"]',
+      "Nota Técnica",
+      "Presupuesto contractual, agrupadores editables y cotizaciones CUPS."
+    ),
+    pasoNav(
+      '[data-tour="tab-pacientes-pgp"]',
+      "Datos y Pacientes",
+      "Ejecución real en <code>tmpbi1</code>, filtros reactivos y gráficas colapsables."
+    ),
+    pasoNav(
+      '[data-tour="tab-comparativo-pgp"]',
+      "Comparativo y Alertas",
+      "Techo mensual pactado vs. ejecutado por agrupador y bandejas de alertas."
+    ),
+    pasoNav(
+      '[data-tour="tab-comparativo-servicios"]',
+      "Servicios Específicos",
+      "Cruce CUPS de la NT contra facturación real, con filtros en una línea."
+    ),
+    pasoNav(
+      '[data-tour="tab-division-mensual"]',
+      "División Mensual / Día",
+      "Prorrateo quincenal (÷2), semanal (÷4) y diario (÷ días del mes) vs. ejecutado."
+    ),
+    pasoNav(
+      '[data-tour="nav-documentacion"]',
+      "Documentación",
+      "Manual de usuario y referencia técnica con enlaces profundos a cada módulo.",
+      "top"
+    ),
+    pasoNav(
+      '[data-tour="guia-interactiva-switch"]',
+      "Guía interactiva",
+      "Al activar el interruptor se inicia un recorrido sobre la <b>vista actual</b>. Al cerrar o finalizar, la guía se apaga para que puedas reactivarla cuando quieras.",
+      "top"
+    ),
+  ];
+
+  const pasosNavAdmin = esAdmin
+    ? [
+        pasoNav(
+          '[data-tour="tab-usuarios"]',
+          "Control de Accesos (solo Admin)",
+          "Gestión de cuentas intranet, roles <b>Administrador</b> y <b>Lector</b>."
+        ),
+      ]
+    : [];
+
+  const pasosSidebar = [...pasosGestionContrato, ...pasosNavSidebar, ...pasosNavAdmin];
+
   const pasosNotaTecnica = [
-    {
-      element: '[data-tour="tabs-principales"]',
-      dinamico: true,
-      popover: {
-        title: "5. Vistas Principales del Módulo",
-        description:
-          "Alterna entre la <b>Nota Técnica</b> (presupuesto, agrupadores y cotizaciones) y <b>Ver Datos / Pacientes PGP</b> (ejecución real y gráficas).",
-        side: "bottom",
-        align: "start",
-        onNextClick: () => {
-          if (irANotaTecnica) irANotaTecnica();
-          setTimeout(() => activeDriver?.moveNext(), 120);
-        },
-      },
-    },
-    {
-      element: '[data-tour="kpis-nota-tecnica"]',
-      dinamico: true,
-      popover: {
-        title: "6. Indicadores Globales del Contrato",
-        description:
-          "Muestran el <b>Valor Total del Mes</b>, <b>CXU</b>, <b>Contributivo</b> y <b>Subsidiado</b>. Estos KPIs globales se mantienen aislados de las cotizaciones nuevas hasta ser oficializadas.",
-        side: "bottom",
-        align: "center",
-      },
-    },
-    {
-      element: '[data-tour="controles-jerarquia"]',
-      dinamico: true,
-      popover: {
-        title: "7. Niveles de Esquema (1 / 2 y + / -)",
-        description:
-          "Igual que en Excel: usa <b>Nivel 1</b> para colapsar todo y ver solo subtotales por agrupador, o <b>Nivel 2</b> para desplegar todos los códigos CUPS.",
-        side: "bottom",
-        align: "start",
-        onNextClick: () => {
-          if (expandirPrimerAgrupador) expandirPrimerAgrupador();
-          setTimeout(() => activeDriver?.moveNext(), 140);
-        },
-      },
-    },
-    {
-      element: '[data-tour="btn-agregar-cups"]',
-      dinamico: true,
-      popover: {
-        title: "8. Agregar Nuevo Procedimiento (+ CUPS)",
-        description:
-          "Haz clic aquí dentro de cualquier agrupador para añadir un procedimiento nuevo. Se crea automáticamente en estado <b>COTIZACIONES</b> y suma al subtotal del grupo.",
-        side: "left",
-        align: "center",
-      },
-    },
-    {
-      element: '[data-tour="badge-cotizaciones"]',
-      dinamico: true,
-      popover: {
-        title: "9. Control de Estado: COTIZACIONES ↔ OK",
-        description:
-          "Los procedimientos nuevos nacen como <b>COTIZACIONES</b> (puedes editar su descripción, frecuencia y tarifa en línea). Haz clic en la etiqueta para aprobarlo a <b>OK</b> cuando quede en firme.",
-        side: "top",
-        align: "center",
-      },
-    },
-    {
-      element: '[data-tour="btn-observacion-cups"]',
-      dinamico: true,
-      popover: {
-        title: "10. Observaciones y Eliminación Segura",
-        description:
-          "Abre la ventana de <b>Observación</b> para documentar justificaciones clínicas o tarifarias de cada procedimiento. Los ítems nuevos también pueden eliminarse con el botón de papelera.",
-        side: "left",
-        align: "center",
-      },
-    },
+    pasoNav(
+      '[data-tour="kpis-nota-tecnica"]',
+      "Indicadores del contrato",
+      "<b>Población</b>, <b>Valor Total del Mes</b>, <b>CXU</b> y reparto <b>Contributivo / Subsidiado</b> (sin sumar cotizaciones pendientes)."
+    ),
+    pasoNav(
+      '[data-tour="controles-jerarquia"]',
+      "Niveles 1 / 2 y + / −",
+      "Colapsa o expande agrupadores y CUPS como en Excel.",
+      "bottom"
+    ),
+    pasoNav(
+      '[data-tour="btn-agregar-cups"]',
+      "Agregar CUPS",
+      "Nuevos procedimientos nacen en estado <b>COTIZACIONES</b>.",
+      "left"
+    ),
+    pasoNav(
+      '[data-tour="badge-cotizaciones"]',
+      "COTIZACIONES ↔ OK",
+      "Aprueba a <b>OK</b> para que cuenten en KPIs globales al guardar.",
+      "top"
+    ),
+    pasoNav(
+      '[data-tour="btn-observacion-cups"]',
+      "Observaciones",
+      "Documenta justificaciones por procedimiento (hasta 4000 caracteres).",
+      "left"
+    ),
   ];
 
   const pasosPacientesPgp = [
-    {
-      element: '[data-tour="tab-pacientes-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "11. Módulo Ver Datos / Pacientes PGP",
-        description:
-          "Aquí auditas la ejecución real atendida en la institución cruzada contra los agrupadores diagnósticos CIE-10 y regímenes.",
-        side: "bottom",
-        align: "start",
-        onNextClick: () => {
-          if (irAPacientesPgp) irAPacientesPgp();
-          setTimeout(() => activeDriver?.moveNext(), 180);
-        },
-      },
-    },
-    {
-      element: '[data-tour="filtros-fechas-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "12. Rango de Fechas de Consulta",
-        description:
-          "Define la <b>Fecha inicio</b> y <b>Fecha fin</b> o usa el atajo <b>Año Actual (Ene - Dic)</b> para acotar el periodo de análisis.",
-        side: "bottom",
-        align: "start",
-      },
-    },
-    {
-      element: '[data-tour="filtro-empresa-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "13. Filtro por Empresa / Régimen",
-        description:
-          "Filtra la información por <b>Todas</b>, <b>10243 Contributivo</b> o <b>10244 Subsidiado</b>.",
-        side: "bottom",
-        align: "start",
-      },
-    },
-    {
-      element: '[data-tour="filtros-excluyentes-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "14. Agrupador vs. Código CIE-10 (Excluyentes)",
-        description:
-          "Puedes filtrar por <b>Agrupador</b> (con buscador interno) <b>O</b> por <b>Código CIE-10 (dx1)</b>. Al usar uno, el otro se deshabilita automáticamente para evitar cruces inválidos; usa <b>Limpiar Filtros</b> para cambiar de criterio.",
-        side: "bottom",
-        align: "center",
-      },
-    },
-    {
-      element: '[data-tour="btn-filtrar-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "15. Ejecutar Consulta (Afecta Ambas Vistas)",
-        description:
-          "Ningún filtro consulta hasta que presiones <b>Filtrar</b> (o <b>Enter</b> en Código Servicio o CIE-10). Los criterios elegidos —fechas, empresa/régimen, agrupador principal, <b>codserv</b>, agrupador o CIE-10— actualizan <b>simultáneamente 1. Consolidado Mensual y 2. Detalle Paciente por Paciente</b>.",
-        side: "left",
-        align: "center",
-      },
-    },
-    {
-      element: '[data-tour="graficas-mensuales-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "16. Gráficas del Consolidado Mensual",
-        description:
-          "Visualiza mes a mes los <b>Pacientes Atendidos</b> y el <b>Valor Total PGP ($)</b> con tooltips detallados por régimen. Puedes ocultarlas cuando necesites más espacio.",
-        side: "top",
-        align: "center",
-      },
-    },
-    {
-      element: '[data-tour="grafica-agrupadores-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "17. Ranking de Consumo por Agrupador",
-        description:
-          "Gráfica de <b>mayor a menor consumo ($)</b> por <b>Agrupador Principal (<code>agrupappal</code>)</b>, con scroll horizontal, participación % y pacientes únicos por categoría.",
-        side: "top",
-        align: "center",
-      },
-    },
-    {
-      element: '[data-tour="subvistas-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "18. Sub-vistas Sincronizadas con los Filtros",
-        description:
-          "Alterna entre <b>1. Consolidado Mensual (Ene - Dic)</b> y <b>2. Detalle Paciente por Paciente</b>. <b>Ambas sub-vistas obedecen exactamente a los mismos filtros activos</b> en la barra superior.",
-        side: "bottom",
-        align: "start",
-        onNextClick: () => {
-          if (irAConsolidadoMensual) irAConsolidadoMensual();
-          setTimeout(() => activeDriver?.moveNext(), 140);
-        },
-      },
-    },
-    {
-      element: '[data-tour="tabla-consolidado-mensual-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "19. Tabla Consolidado Mensual (Ene - Dic)",
-        description:
-          "Presenta el resumen matricial por <b>Cod. Empresa</b> (<code>10243</code> Contributivo y <code>10244</code> Subsidiado) dividido en <b>Pacientes</b> y <b>Total ($)</b> mes a mes, además de las filas inferiores de <b>TOTAL CONSOLIDADO</b> vertical. Desliza horizontalmente para ver hasta Diciembre y el acumulado.",
-        side: "top",
-        align: "center",
-        onNextClick: () => {
-          if (irADetallePacientes) irADetallePacientes();
-          setTimeout(() => activeDriver?.moveNext(), 180);
-        },
-      },
-    },
-    {
-      element: '[data-tour="tabla-detalle-pacientes-pgp"]',
-      dinamico: true,
-      popover: {
-        title: "20. Detalle Paciente por Paciente",
-        description:
-          "Muestra el registro individual de cada atención filtrada (identificación, paciente, fecha, código diagnóstico <code>dx1</code>, agrupador asignado y valor), paginado y sincronizado con los mismos filtros del consolidado mensual.",
-        side: "top",
-        align: "center",
-        onPrevClick: () => {
-          if (irAConsolidadoMensual) irAConsolidadoMensual();
-          setTimeout(() => activeDriver?.movePrevious(), 160);
-        },
-      },
-    },
+    pasoNav(
+      '[data-tour="filtros-fechas-pgp"]',
+      "Rango de fechas",
+      "Ajusta inicio/fin o usa el atajo de año completo. Los cambios aplican en vivo al consolidado y detalle."
+    ),
+    pasoNav(
+      '[data-tour="filtro-empresa-pgp"]',
+      "Empresa / Régimen",
+      "10243 Contributivo, 10244 Subsidiado o ambas."
+    ),
+    pasoNav(
+      '[data-tour="filtro-servicio-pgp"]',
+      "Servicio (tmpbi1) ↔ CUPS",
+      "Desplegable buscable: al elegir un <b>Servicio</b> se autocompleta su <b>Código CUPS</b> cuando es único. Al digitar un <b>CUPS</b> se selecciona el servicio asociado."
+    ),
+    pasoNav(
+      '[data-tour="filtro-codserv-pgp"]',
+      "Código CUPS",
+      "Búsqueda por código con vínculo bidireccional al campo Servicio."
+    ),
+    pasoNav(
+      '[data-tour="filtros-excluyentes-pgp"]',
+      "Agrupador o CIE-10 (dx1)",
+      "Filtros diagnósticos excluyentes entre sí. Usa <b>Limpiar</b> para cambiar de criterio."
+    ),
+    pasoNav(
+      '[data-tour="kpis-pacientes-pgp"]',
+      "KPIs inmediatos",
+      "<b>Pacientes atendidos</b>, <b>Pacientes activos</b> en el rango y <b>Valor total PGP</b> se recalculan al instante con los filtros."
+    ),
+    pasoNav(
+      '[data-tour="subvistas-pgp"]',
+      "Consolidado vs. detalle",
+      "Dos sub-pestañas sincronizadas con los mismos filtros."
+    ),
+    pasoNav(
+      '[data-tour="btn-toggle-graficas-pgp"]',
+      "Mostrar gráficas (pulso magenta)",
+      "Las gráficas inician <b>cerradas</b> para priorizar tablas. Pulsa aquí para desplegarlas.",
+      "left"
+    ),
+    pasoNav(
+      '[data-tour="tabla-consolidado-mensual-pgp"]',
+      "Consolidado mensual Ene–Dic",
+      "Matriz por empresa, pacientes y valores mensuales."
+    ),
+    pasoNav(
+      '[data-tour="tabla-detalle-pacientes-pgp"]',
+      "Detalle paciente a paciente",
+      "Registro paginado con dx1, agrupador y valor.",
+      "top"
+    ),
   ];
 
+  const pasosComparativoPgp = [
+    pasoNav(
+      '[data-tour="comp-kpis-toggle"]',
+      "Mostrar tarjetas",
+      "KPI resumen colapsable con animación magenta. Prioriza espacio para tablas.",
+      "bottom"
+    ),
+    pasoNav(
+      '[data-tour="comp-alertas-btn"]',
+      "Ver Alertas PGP",
+      "Bandeja de sobrecostos críticos y alertas preventivas del año."
+    ),
+    pasoNav(
+      '[data-tour="comp-actualizar-btn"]',
+      "Actualizar comparativo",
+      "Refresca ejecutado desde caché rápido / tmpbi1."
+    ),
+    pasoNav(
+      '[data-tour="comp-filtros-bar"]',
+      "Filtros del comparativo",
+      "Año, mes de análisis, empresa y búsqueda textual reactiva."
+    ),
+    pasoNav(
+      '[data-tour="comp-filtro-agrupador"]',
+      "Agrupador (buscable)",
+      "Filtra el comparativo por agrupador NT exacto con flecha animada."
+    ),
+    pasoNav(
+      '[data-tour="comp-grafica-toggle"]',
+      "Gráfica Pactado vs. Ejecutado",
+      "Colapsable; compara techo mensual y real por agrupador.",
+      "top"
+    ),
+    pasoNav(
+      '[data-tour="comp-subvistas"]',
+      "Detalle del mes y matriz anual",
+      "Pestañas <b>1. Comparativo Detallado</b> y <b>2. Matriz Anual</b> con acceso <b>Auditar ↗</b>."
+    ),
+  ];
+
+  const pasosComparativoServicios = [
+    pasoNav(
+      '[data-tour="comp-srv-filtros-bar"]',
+      "Filtros en una línea",
+      "Año, mes, empresa, estado, búsqueda CUPS/servicio y actualizar."
+    ),
+    pasoNav(
+      '[data-tour="comp-srv-grafica-toggle"]',
+      "Top 15 Servicios Específicos",
+      "Gráfica colapsable sobre la tabla de CUPS contratados."
+    ),
+    pasoNav(
+      '[data-tour="comp-srv-subvistas"]',
+      "Detalle y matriz anual",
+      "Tabla paginada con orden por <b>Ejecutado ($)</b> y matriz Ene–Dic por servicio."
+    ),
+  ];
+
+  const pasosDivisionMensual = [
+    pasoNav(
+      '[data-tour="div-contexto-bar"]',
+      "Contexto del mes",
+      "Píldora con días calendario, 4 semanas y 2 quincenas del mes elegido."
+    ),
+    pasoNav(
+      '[data-tour="div-kpis-toggle"]',
+      "Mostrar tarjetas (5 KPIs)",
+      "Techo mensual, cupos ÷2, ÷4, ÷días y ejecutado real del mes (colapsable)."
+    ),
+    pasoNav(
+      '[data-tour="div-filtros-bar"]',
+      "Filtros contextuales",
+      "En <b>Agrupador</b> y <b>Matriz</b> solo ves Agrupador; en <b>Servicio (CUPS)</b> ves Servicio y Código CUPS."
+    ),
+    pasoNav(
+      '[data-tour="div-subvistas"]',
+      "Tres vistas de prorrateo",
+      "División por agrupador, por CUPS y matriz mes a mes."
+    ),
+    pasoNav(
+      '[data-tour="div-matriz-escala"]',
+      "Escala en la matriz anual",
+      "Mensual, Quincenal ÷2, Semanal ÷4 o Diario: divide <b>techo y Ejecutado (Ej:)</b> a la misma escala. El techo pactado mensual NT es constante por mes; <b>Ej:</b> es la ejecución real de cada mes.",
+      "bottom"
+    ),
+  ];
+
+  const pasosUsuarios = [
+    pasoNav(
+      '[data-tour="usuarios-panel"]',
+      "Gestión de usuarios",
+      "Alta, edición y búsqueda de cuentas intranet. Solo visible para <b>Administrador</b>."
+    ),
+  ];
+
+  const runLater = (fn, delay = 140) => setTimeout(fn, delay);
+
   if (tipoTour === "COMPLETO") {
-    return crearDriver([...pasosHeader, ...pasosNotaTecnica, ...pasosPacientesPgp]);
+    if (irANotaTecnica) irANotaTecnica();
+    return runLater(() => {
+      crearDriver([
+        ...pasosSidebar,
+        ...pasosNotaTecnica,
+        ...pasosPacientesPgp.slice(0, 3),
+      ]);
+    }, 200);
   }
-  if (tipoTour === "HEADER") {
-    return crearDriver(pasosHeader);
+  if (tipoTour === "HEADER" || tipoTour === "SIDEBAR") {
+    return crearDriver(pasosSidebar);
   }
   if (tipoTour === "NOTA_TECNICA") {
     if (irANotaTecnica) irANotaTecnica();
-    setTimeout(() => crearDriver(pasosNotaTecnica), 120);
-    return;
+    return runLater(() => {
+      if (expandirPrimerAgrupador) expandirPrimerAgrupador();
+      crearDriver(pasosNotaTecnica);
+    }, 160);
   }
   if (tipoTour === "PACIENTES_PGP") {
     if (irAPacientesPgp) irAPacientesPgp();
-    setTimeout(() => crearDriver(pasosPacientesPgp), 160);
-    return;
+    return runLater(() => crearDriver(pasosPacientesPgp), 180);
   }
+  if (tipoTour === "COMPARATIVO_PGP") {
+    if (irAComparativoPgp) irAComparativoPgp();
+    return runLater(() => crearDriver(pasosComparativoPgp), 180);
+  }
+  if (tipoTour === "COMPARATIVO_SERVICIOS") {
+    if (irAComparativoServicios) irAComparativoServicios();
+    return runLater(() => crearDriver(pasosComparativoServicios), 180);
+  }
+  if (tipoTour === "DIVISION_MENSUAL_DIA") {
+    if (irADivisionMensual) irADivisionMensual();
+    if (irAMatrizDivision) irAMatrizDivision();
+    return runLater(() => crearDriver(pasosDivisionMensual), 220);
+  }
+  if (tipoTour === "USUARIOS") {
+    if (irAUsuarios) irAUsuarios();
+    return runLater(() => crearDriver(pasosUsuarios), 160);
+  }
+  return crearDriver(pasosSidebar);
 }

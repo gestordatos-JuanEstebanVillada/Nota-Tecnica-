@@ -45,9 +45,24 @@ export const DESTINOS_APP = {
     subVista: "DETALLE",
   },
   GUIA_INTERACTIVA: {
-    dataTour: "btn-guardar-cambios",
-    tour: "COMPLETO",
+    dataTour: "guia-interactiva-switch",
+    tour: "SIDEBAR",
     vista: null,
+  },
+  COMPARATIVO_PGP: {
+    dataTour: "comp-filtros-bar",
+    tour: "COMPARATIVO_PGP",
+    vista: "COMPARATIVO_PGP",
+  },
+  COMPARATIVO_SERVICIOS: {
+    dataTour: "comp-srv-filtros-bar",
+    tour: "COMPARATIVO_SERVICIOS",
+    vista: "COMPARATIVO_SERVICIOS",
+  },
+  DIVISION_MENSUAL: {
+    dataTour: "div-filtros-bar",
+    tour: "DIVISION_MENSUAL_DIA",
+    vista: "DIVISION_MENSUAL_DIA",
   },
 };
 
@@ -234,16 +249,21 @@ export const manualUsuarioCapitulos = [
     secciones: [
       {
         id: "mu-7-filtros",
-        titulo: "Filtros inteligentes",
+        titulo: "Filtros reactivos y vínculo CUPS ↔ Servicio",
         bloques: [
           bloque("pasos", {
             items: [
-              "Defina <b>Fecha inicio / fin</b> o use <badge>Año Actual (Ene - Dic)</badge>.",
-              "Filtre <b>Empresa / Régimen</b>: Todas, 10243 Contributivo o 10244 Subsidiado.",
-              "Opcional: <b>Agrupador Principal</b> (<code>agrupappal</code>) y búsqueda por <b>Código Servicio (codserv)</b> — parcial, al pulsar <badge>Filtrar</badge> o <kbd>Enter</kbd>.",
-              "<b>Agrupador</b> (desde <code>hiloc.locnom</code> vía CIE-10) <b>o</b> <b>CIE-10 (dx1)</b> — exclusión mutua.",
-              "Pulse <badge>Filtrar</badge> para ejecutar; actualiza consolidado y detalle a la vez.",
+              "<b>Fecha inicio / fin</b> y <b>Empresa / Régimen</b> aplican al instante al consolidado y detalle.",
+              "Desplegable <b>Servicio (tmpbi1)</b>: al elegir un servicio se autocompleta su <b>Código CUPS</b> cuando es único.",
+              "Al digitar un <b>Código CUPS</b> específico se selecciona automáticamente el servicio asociado (vínculo bidireccional).",
+              "<b>Agrupador Principal</b> (<code>agrupappal</code>) o <b>CIE-10 (dx1)</b> — exclusión mutua. Use <badge>Limpiar</badge> para restablecer.",
+              "Los textos con debounce (300 ms) evitan consultas excesivas; <badge>Filtrar</badge> sigue disponible para forzar recarga.",
             ],
+          }),
+          bloque("callout", {
+            variante: "consejo",
+            titulo: "KPIs en vivo",
+            html: "<b>Pacientes atendidos</b>, <b>Pacientes activos</b> en el rango y <b>Valor total PGP</b> se recalculan en cuanto cambian los filtros aplicados.",
           }),
           bloque("callout", {
             variante: "regla",
@@ -297,22 +317,140 @@ export const manualUsuarioCapitulos = [
     ],
   },
   {
-    id: "mu-10-guia",
+    id: "mu-10-nav",
     numero: 10,
-    titulo: "Guía interactiva (Driver.js)",
+    titulo: "Navegación, sesiones y roles",
+    icono: "🧭",
+    tiempoLectura: "~4 min",
+    destino: "GUIA_INTERACTIVA",
+    secciones: [
+      {
+        id: "mu-10-sidebar",
+        titulo: "Menú lateral y aislamiento por pestaña",
+        bloques: [
+          bloque("parrafo", {
+            html: "El <b>menú lateral colapsable</b> concentra contrato activo, importación Excel, guardado y todas las vistas de auditoría PGP. Cada pestaña del navegador mantiene su propia sesión en <code>sessionStorage</code> (nota seleccionada, filtros y vista activa).",
+          }),
+          bloque("callout", {
+            variante: "seguridad",
+            titulo: "Administrador vs. Lector",
+            html: "<b>Administrador</b>: gestión de usuarios y control de accesos. <b>Lector</b>: consulta y auditoría sin módulo de usuarios.",
+          }),
+        ],
+      },
+    ],
+  },
+  {
+    id: "mu-11-progresiva",
+    numero: 11,
+    titulo: "Tarjetas y gráficas con pulso (divulgación progresiva)",
     icono: "✨",
-    tiempoLectura: "~2 min",
+    tiempoLectura: "~3 min",
     destino: null,
     secciones: [
       {
-        id: "mu-10-tour",
+        id: "mu-11-kpis",
+        titulo: "Mostrar tarjetas / Mostrar gráfica(s)",
+        bloques: [
+          bloque("parrafo", {
+            html: "En <b>Comparativo</b>, <b>Servicios Específicos</b>, <b>Datos y Pacientes</b> y <b>División Mensual / Día</b>, las tarjetas KPI y gráficas inician <b>cerradas</b> para priorizar tablas de auditoría. Los botones con animación magenta <span class=\"text-[#D81B60] font-bold\">Mostrar tarjetas</span> / <span class=\"text-[#D81B60] font-bold\">Mostrar gráfica(s)</span> las despliegan cuando las necesite.",
+          }),
+        ],
+      },
+    ],
+  },
+  {
+    id: "mu-12-comparativo",
+    numero: 12,
+    titulo: "Comparativo y Alertas PGP",
+    icono: "⚖️",
+    tiempoLectura: "~5 min",
+    destino: "COMPARATIVO_PGP",
+    secciones: [
+      {
+        id: "mu-12-auditoria",
+        titulo: "Desviaciones y alertas",
+        bloques: [
+          bloque("pasos", {
+            items: [
+              "Compare techo mensual pactado (Nota Técnica, sin <badge>COTIZACIONES</badge>) vs. ejecutado real en <code>tmpbi1</code> por agrupador.",
+              "Filtre por año, mes, empresa y <b>Agrupador</b> (desplegable buscable con flecha animada).",
+              "Abra <badge>Ver Alertas PGP</badge> para críticas y preventivas; use <badge>Auditar ↗</badge> para saltar a pacientes.",
+            ],
+          }),
+        ],
+      },
+    ],
+  },
+  {
+    id: "mu-13-servicios",
+    numero: 13,
+    titulo: "Servicios Específicos (CUPS)",
+    icono: "🧪",
+    tiempoLectura: "~5 min",
+    destino: "COMPARATIVO_SERVICIOS",
+    secciones: [
+      {
+        id: "mu-13-cruce",
+        titulo: "NT_DETALLE_CUPS vs. tmpbi1",
+        bloques: [
+          bloque("parrafo", {
+            html: "Solo se listan CUPS contratados en la Nota Técnica cruzados con facturación real. Barra de filtros en <b>una línea</b>: año, mes, empresa, estado (<badge>CRÍTICA</badge>, <badge>PREVENTIVA</badge>, <badge>OK</badge>, <badge>SIN CONSUMO</badge>), búsqueda y actualizar.",
+          }),
+          bloque("callout", {
+            variante: "consejo",
+            titulo: "Tabla paginada",
+            html: "Ordene por <b>Ejecutado ($)</b> con clic en encabezados. Gráfica <b>Top 15</b> colapsable sobre la tabla.",
+          }),
+        ],
+      },
+    ],
+  },
+  {
+    id: "mu-14-division",
+    numero: 14,
+    titulo: "División Mensual / Día",
+    icono: "📆",
+    tiempoLectura: "~6 min",
+    destino: "DIVISION_MENSUAL",
+    secciones: [
+      {
+        id: "mu-14-formulas",
+        titulo: "Prorrateo presupuestal",
+        bloques: [
+          bloque("pasos", {
+            items: [
+              "<b>Quincenal</b>: Techo mensual ÷ 2",
+              "<b>Semanal</b>: Techo mensual ÷ 4",
+              "<b>Diario</b>: Techo mensual ÷ días exactos del mes (28/29, 30 o 31)",
+            ],
+          }),
+          bloque("callout", {
+            variante: "regla",
+            titulo: "Tres vistas y filtros contextuales",
+            html: "<b>1. Agrupador</b> y <b>3. Matriz Ene–Dic</b> muestran solo filtro <b>Agrupador</b>. <b>2. Servicio (CUPS)</b> muestra <b>Servicio</b> y <b>Código CUPS</b>. En la matriz anual, la escala divide techo y <b>Ej:</b> (ejecutado real); el techo pactado mensual de la NT es el mismo monto contractual por mes y <b>Ej:</b> varía según lo facturado en cada mes.",
+          }),
+        ],
+      },
+    ],
+  },
+  {
+    id: "mu-15-guia",
+    numero: 15,
+    titulo: "Guía interactiva (Driver.js)",
+    icono: "🎯",
+    tiempoLectura: "~2 min",
+    destino: "GUIA_INTERACTIVA",
+    secciones: [
+      {
+        id: "mu-15-tour",
         titulo: "Activar recorridos",
         bloques: [
           bloque("pasos", {
             items: [
-              "Encienda el switch <b>Guía</b> en el header (#1B2A59).",
-              "Elija recorrido completo, header, Nota Técnica o Pacientes PGP.",
-              "Use la píldora inferior <b>Abrir Menú de Guía</b> para relanzar.",
+              "Encienda el switch <b>Guía interactiva</b> en el menú lateral: inicia el tour de la <b>vista actual</b> y expande el menú si estaba colapsado.",
+              "Al cerrar o finalizar, la guía se apaga sola; vuelva a activarla cuando quiera.",
+              "Desde el menú desplegable elija recorridos por módulo (Nota Técnica, Pacientes, Comparativo, Servicios, División). Los pasos sin elemento visible se omiten automáticamente.",
             ],
           }),
         ],
