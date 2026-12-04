@@ -10,6 +10,7 @@ import {
   CartesianGrid,
   Tooltip,
   LabelList,
+  ReferenceLine,
 } from "recharts";
 import faviconSvg from "../IMG/logo.svg";
 import logoLiga from "../IMG/logo.png";
@@ -18,6 +19,27 @@ import DocumentacionPage from "./pages/DocumentacionPage";
 import { DESTINOS_APP } from "./data/documentacionData";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
+
+function readStoredToken() {
+  try {
+    const raw = localStorage.getItem("nt_token");
+    if (!raw || raw === "null" || raw === "undefined") return "";
+    return raw;
+  } catch {
+    return "";
+  }
+}
+
+function readStoredUser() {
+  try {
+    const raw = localStorage.getItem("nt_user");
+    if (!raw || raw === "null" || raw === "undefined") return null;
+    return JSON.parse(raw);
+  } catch {
+    localStorage.removeItem("nt_user");
+    return null;
+  }
+}
 
 /** Lee cuerpo de respuesta HTTP; si no es JSON, devuelve mensaje legible con código de estado. */
 async function parseApiResponse(res) {
@@ -54,6 +76,16 @@ const formatCOP = (val) =>
     currency: "COP",
     maximumFractionDigits: 0,
   }).format(val || 0);
+
+/** Millones con 3 decimales truncados (sin redondear hacia arriba). */
+const formatearMillonesExactos = (valor) => {
+  const num = Number(valor) || 0;
+  if (num === 0) return "$0";
+  const millonesTruncados = Math.trunc((num / 1_000_000) * 1000) / 1000;
+  const [entero, dec = ""] = String(millonesTruncados).split(".");
+  const decimalesExactos = dec.padEnd(3, "0").slice(0, 3);
+  return `$${Number(entero).toLocaleString("es-CO")}.${decimalesExactos}M`;
+};
 
 const obtenerMontoNumericoDetallePgp = (row) => {
   const raw = row?.total ?? row?.TOTAL ?? 0;
@@ -113,6 +145,14 @@ const OPCIONES_COMP_ESTADO = [
   { value: "DENTRO", label: "Dentro de Techo (<85%)" },
 ];
 
+const COMP_SERV_ESTADO_OPTS = [
+  { value: "ALL", label: "Todos los estados", dotClass: "bg-slate-400" },
+  { value: "CRITICA", label: "CRITICA · Sobrecosto (>100%)", dotClass: "bg-[#D81B60]" },
+  { value: "PREVENTIVA", label: "PREVENTIVA · Cerca del techo (85%–100%)", dotClass: "bg-amber-500" },
+  { value: "OK", label: "OK · Controlado (≤100%)", dotClass: "bg-emerald-500" },
+  { value: "SIN_CONSUMO", label: "SIN CONSUMO · Ejecutado $ 0", dotClass: "bg-slate-400" },
+];
+
 const MESES_GRAFICA = [
   { key: "enero", corto: "Ene", largo: "Enero" },
   { key: "febrero", corto: "Feb", largo: "Febrero" },
@@ -144,6 +184,7 @@ const MESES_PGP_LABELS = [
 ];
 
 const PAGE_SIZE_PACIENTES = 50;
+const ITEMS_POR_PAGINA_SERVICIOS = 15;
 
 const COMP_MESES_OPTS = [
   { value: "ALL", label: "Todos los meses (Anual)" },
@@ -213,6 +254,102 @@ function CustomTooltipAgrupappalPgp({ active, payload }) {
   );
 }
 
+function CustomTooltipMedOncologicosPgp({ active, payload, metrica }) {
+  if (!active || !payload?.length) return null;
+  const d = payload[0].payload;
+  const valorBarra =
+    metrica === "valor" ? Number(d.valor_total || 0) : Number(d.cantidad_consumida || 0);
+  return (
+    <div className="bg-white/95 backdrop-blur-xs border border-[#F2C6D4] shadow-xl rounded-xl p-3.5 text-xs text-slate-700 min-w-[280px] max-w-[420px]">
+      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-[#1B2A59] text-white mb-2">
+        {d.codserv || "SIN_CODIGO"}
+      </span>
+      <p className="font-bold text-[#1B2A59] text-sm mb-2 border-b border-slate-100 pb-1.5 leading-snug">
+        {d.servicio || "Sin descripción"}
+      </p>
+      <div className="space-y-1.5">
+        <div className="flex justify-between gap-3">
+          <span className="text-slate-500">Cantidad consumida</span>
+          <span className="font-bold text-[#1B2A59]">
+            {Math.round(d.cantidad_consumida || 0).toLocaleString("es-CO")}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-slate-500">Aplicaciones / Registros</span>
+          <span className="font-semibold text-slate-700">
+            {Number(d.registros || 0).toLocaleString("es-CO")}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-slate-500">Pacientes únicos</span>
+          <span className="font-semibold text-slate-700">
+            {Number(d.pacientes_unicos || 0).toLocaleString("es-CO")}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3 pt-1 border-t border-slate-100">
+          <span className="text-slate-500">Valor total facturado</span>
+          <span className="font-extrabold text-[#D81B60]">
+            $ {Math.round(d.valor_total || 0).toLocaleString("es-CO")}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3 text-[11px] text-slate-400">
+          <span>Barra actual ({metrica === "valor" ? "valor" : "cantidad"})</span>
+          <span className="font-mono">
+            {metrica === "valor"
+              ? `$ ${Math.round(valorBarra).toLocaleString("es-CO")}`
+              : Math.round(valorBarra).toLocaleString("es-CO")}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CustomTooltipMedicosPgp({ active, payload, metrica }) {
+  if (!active || !payload?.length) return null;
+  const d = payload[0].payload;
+  const valorBarra =
+    metrica === "valor" ? Number(d.valor_total || 0) : Number(d.cantidad_atenciones || 0);
+  return (
+    <div className="bg-white/95 backdrop-blur-xs border border-[#F2C6D4] shadow-xl rounded-xl p-3.5 text-xs text-slate-700 min-w-[280px] max-w-[420px]">
+      <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-[#1B2A59] text-white mb-2">
+        {d.especialidad || "SIN ESPECIALIDAD"}
+      </span>
+      <p className="font-bold text-[#1B2A59] text-sm mb-2 border-b border-slate-100 pb-1.5 leading-snug">
+        {d.medico || "Sin médico asignado"}
+      </p>
+      <div className="space-y-1.5">
+        <div className="flex justify-between gap-3">
+          <span className="text-slate-500">Atenciones / Servicios</span>
+          <span className="font-bold text-[#1B2A59]">
+            {Math.round(d.cantidad_atenciones || 0).toLocaleString("es-CO")}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3">
+          <span className="text-slate-500">Pacientes únicos</span>
+          <span className="font-semibold text-slate-700">
+            {Number(d.pacientes_unicos || 0).toLocaleString("es-CO")}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3 pt-1 border-t border-slate-100">
+          <span className="text-slate-500">Valor total facturado</span>
+          <span className="font-extrabold text-[#D81B60]">
+            $ {Math.round(d.valor_total || 0).toLocaleString("es-CO")}
+          </span>
+        </div>
+        <div className="flex justify-between gap-3 text-[11px] text-slate-400">
+          <span>Barra actual ({metrica === "valor" ? "valor" : "atenciones"})</span>
+          <span className="font-mono">
+            {metrica === "valor"
+              ? `$ ${Math.round(valorBarra).toLocaleString("es-CO")}`
+              : Math.round(valorBarra).toLocaleString("es-CO")}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CustomTooltipComparativoBarras({ active, payload }) {
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
@@ -244,31 +381,69 @@ function CustomTooltipComparativoBarras({ active, payload }) {
   );
 }
 
-function CustomTooltipValorPgp({ active, payload }) {
+function CustomTooltipValorPgp({ active, payload, techoMensual = 0 }) {
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
+  const valorMes = Number(d.valorTotal) || 0;
+  const techo = Number(techoMensual) || 0;
+  const excedeTecho = techo > 0 && valorMes > techo;
+  const diferencia = techo > 0 ? Math.abs(valorMes - techo) : 0;
+
   return (
-    <div className="bg-white/95 backdrop-blur-xs border border-[#F2C6D4] shadow-xl rounded-xl p-3 text-xs text-slate-700 min-w-[235px]">
-      <p className="font-bold text-[#D81B60] text-sm mb-1.5 border-b border-[#FCE7EF] pb-1">{d.largo}</p>
-      <div className="flex items-center justify-between font-bold text-[#1B2A59] mb-1">
-        <span>Valor Total PGP:</span>
-        <span>$ {Math.round(d.valorTotal).toLocaleString("es-CO")}</span>
-      </div>
-      <div className="flex items-center justify-between text-slate-600">
-        <span>10243 Contributivo:</span>
-        <span className="font-semibold">$ {Math.round(d.valor10243).toLocaleString("es-CO")}</span>
-      </div>
-      <div className="flex items-center justify-between text-slate-600">
-        <span>10244 Subsidiado:</span>
-        <span className="font-semibold">$ {Math.round(d.valor10244).toLocaleString("es-CO")}</span>
+    <div className="bg-white/95 backdrop-blur-xs border border-[#F2C6D4] shadow-xl rounded-xl p-3.5 text-xs text-slate-700 min-w-[260px]">
+      <p className="font-bold text-[#1B2A59] text-sm mb-2 border-b border-[#FCE7EF] pb-1.5">{d.largo}</p>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-slate-500">Ejecutado Real</span>
+          <span className="font-extrabold text-[#D81B60]">
+            $ {Math.round(valorMes).toLocaleString("es-CO")}
+          </span>
+        </div>
+        {techo > 0 && (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-slate-500">Techo Nota Técnica</span>
+              <span className="font-extrabold text-[#1B2A59]">
+                $ {Math.round(techo).toLocaleString("es-CO")}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3 pt-1 border-t border-slate-100">
+              <span className="text-slate-500">Diferencia vs. Techo</span>
+              <div className="text-right">
+                <span
+                  className={`font-bold block ${
+                    excedeTecho ? "text-[#D81B60]" : "text-emerald-600"
+                  }`}
+                >
+                  $ {Math.round(diferencia).toLocaleString("es-CO")}
+                </span>
+                <span
+                  className={`text-[10px] font-semibold ${
+                    excedeTecho ? "text-[#D81B60]" : "text-emerald-600"
+                  }`}
+                >
+                  {excedeTecho ? "Excedente sobre techo" : "Bajo el techo"}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+        <div className="flex items-center justify-between text-slate-600 pt-1 border-t border-slate-100">
+          <span>10243 Contributivo:</span>
+          <span className="font-semibold">$ {Math.round(d.valor10243 || 0).toLocaleString("es-CO")}</span>
+        </div>
+        <div className="flex items-center justify-between text-slate-600">
+          <span>10244 Subsidiado:</span>
+          <span className="font-semibold">$ {Math.round(d.valor10244 || 0).toLocaleString("es-CO")}</span>
+        </div>
       </div>
     </div>
   );
 }
 
 export default function App() {
-  const [token, setToken] = useState(localStorage.getItem("nt_token") || "");
-  const [user, setUser] = useState(JSON.parse(localStorage.getItem("nt_user") || "null"));
+  const [token, setToken] = useState(readStoredToken);
+  const [user, setUser] = useState(readStoredUser);
 
   const [usuarioInput, setUsuarioInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
@@ -328,10 +503,17 @@ export default function App() {
   const [paginaPacientes, setPaginaPacientes] = useState(1);
   const [pgpOrdenTotal, setPgpOrdenTotal] = useState("default");
   const pgpDetalleRequestIdRef = useRef(0);
+  const pgpClientCacheRef = useRef(new Map());
+  const PGP_CLIENT_CACHE_TTL_MS = 10 * 60 * 1000;
   const [pgpConfigurado, setPgpConfigurado] = useState(true);
   const [pgpCodEmpresa, setPgpCodEmpresa] = useState("ALL");
   const [pgpAgrupappal, setPgpAgrupappal] = useState("ALL");
   const [pgpCodservInput, setPgpCodservInput] = useState("");
+  const [pgpServicio, setPgpServicio] = useState("");
+  const [sugerenciasServicio, setSugerenciasServicio] = useState([]);
+  const [loadingSugerenciasServicio, setLoadingSugerenciasServicio] = useState(false);
+  const [dropdownServicioOpen, setDropdownServicioOpen] = useState(false);
+  const dropdownServicioRef = useRef(null);
   const [opcionesAgrupappal, setOpcionesAgrupappal] = useState([]);
   const [dropdownAgrupappalOpen, setDropdownAgrupappalOpen] = useState(false);
   const [busquedaAgrupappal, setBusquedaAgrupappal] = useState("");
@@ -348,6 +530,18 @@ export default function App() {
   const [mostrarGraficasPgp, setMostrarGraficasPgp] = useState(true);
   const [rankingAgrupappalPgp, setRankingAgrupappalPgp] = useState([]);
   const [mostrarGraficaAgrupadores, setMostrarGraficaAgrupadores] = useState(true);
+  const [pgpMedOncologicos, setPgpMedOncologicos] = useState([]);
+  const [loadingMedOncologicos, setLoadingMedOncologicos] = useState(false);
+  const [mostrarGraficaMedOncologicos, setMostrarGraficaMedOncologicos] = useState(false);
+  const [metricaMedOncologicos, setMetricaMedOncologicos] = useState("cantidad");
+  const [verTodosMedOncologicos, setVerTodosMedOncologicos] = useState(false);
+  const [busquedaMedOncologico, setBusquedaMedOncologico] = useState("");
+  const [pgpMedicos, setPgpMedicos] = useState([]);
+  const [loadingMedicos, setLoadingMedicos] = useState(false);
+  const [mostrarGraficaMedicos, setMostrarGraficaMedicos] = useState(false);
+  const [metricaMedicos, setMetricaMedicos] = useState("cantidad");
+  const [verTodosMedicos, setVerTodosMedicos] = useState(false);
+  const [busquedaMedico, setBusquedaMedico] = useState("");
   const [comparativoPgp, setComparativoPgp] = useState(null);
   const [cargandoComparativo, setCargandoComparativo] = useState(false);
   const [compAnio, setCompAnio] = useState(() => new Date().getFullYear());
@@ -372,17 +566,364 @@ export default function App() {
   const [drawerAlertasSeveridad, setDrawerAlertasSeveridad] = useState("TODAS");
   const [drawerAlertasBusqueda, setDrawerAlertasBusqueda] = useState("");
   const [totalAlertasCriticas, setTotalAlertasCriticas] = useState(0);
+  const [comparativoServicios, setComparativoServicios] = useState(null);
+  const [cargandoComparativoServicios, setCargandoComparativoServicios] = useState(false);
+  const [compSrvAnio, setCompSrvAnio] = useState(() => new Date().getFullYear());
+  const [compSrvCodEmpresa, setCompSrvCodEmpresa] = useState("ALL");
+  const [compSrvMesFiltro, setCompSrvMesFiltro] = useState("ALL");
+  const [compSrvAgrupadorNt, setCompSrvAgrupadorNt] = useState("ALL");
+  const [compSrvFiltroEstado, setCompSrvFiltroEstado] = useState("ALL");
+  const [ordenEjecutadoServicios, setOrdenEjecutadoServicios] = useState("default");
+  const [compSrvBusqueda, setCompSrvBusqueda] = useState("");
+  const [dropdownCompSrvMesOpen, setDropdownCompSrvMesOpen] = useState(false);
+  const [busquedaCompSrvMes, setBusquedaCompSrvMes] = useState("");
+  const dropdownCompSrvMesRef = useRef(null);
+  const [dropdownCompSrvEmpresaOpen, setDropdownCompSrvEmpresaOpen] = useState(false);
+  const dropdownCompSrvEmpresaRef = useRef(null);
+  const [dropdownCompSrvEstadoOpen, setDropdownCompSrvEstadoOpen] = useState(false);
+  const dropdownCompSrvEstadoRef = useRef(null);
+  const [dropdownCompSrvAgrupadorOpen, setDropdownCompSrvAgrupadorOpen] = useState(false);
+  const [busquedaCompSrvAgrupador, setBusquedaCompSrvAgrupador] = useState("");
+  const dropdownCompSrvAgrupadorRef = useRef(null);
+  const [subVistaComparativoServicios, setSubVistaComparativoServicios] = useState("DETALLE");
+  const [mostrarGraficaCompServ, setMostrarGraficaCompServ] = useState(true);
+  const compSrvMesAutoRef = useRef(false);
+  const [paginaCompServicios, setPaginaCompServicios] = useState(1);
+  const [listaUsuariosIntranet, setListaUsuariosIntranet] = useState([]);
+  const [cargandoUsuariosIntranet, setCargandoUsuariosIntranet] = useState(false);
+  const [busquedaUsuariosAdmin, setBusquedaUsuariosAdmin] = useState("");
+  const [filtroRolUsuariosAdmin, setFiltroRolUsuariosAdmin] = useState("ALL");
+  const [modalUsuarioAdminOpen, setModalUsuarioAdminOpen] = useState(false);
+  const [usuarioAdminEditando, setUsuarioAdminEditando] = useState(null);
+  const [formUsuarioAdmin, setFormUsuarioAdmin] = useState({
+    usuario: "",
+    contrasena: "",
+    nombres: "",
+    portal_rol: "lector",
+    id_area: 1,
+    id_clase: 1,
+    estado: "1",
+  });
+  const [busquedaIntranet, setBusquedaIntranet] = useState("");
+  const [resultadosIntranet, setResultadosIntranet] = useState([]);
+  const [cargandoIntranet, setCargandoIntranet] = useState(false);
+  const [dropdownIntranetOpen, setDropdownIntranetOpen] = useState(false);
+  const [panelVincularAbierto, setPanelVincularAbierto] = useState(true);
+  const [usuarioIntranetVinculado, setUsuarioIntranetVinculado] = useState(null);
+  const debounceIntranetRef = useRef(null);
+  const intranetSearchContainerRef = useRef(null);
+  const [errorUsuarioAdmin, setErrorUsuarioAdmin] = useState("");
+  const [toastUsuarioAdmin, setToastUsuarioAdmin] = useState(null);
+  const [confirmEliminarUsuario, setConfirmEliminarUsuario] = useState(null);
   const [pgpFiltrosAplicados, setPgpFiltrosAplicados] = useState({
     fechaInicio: `${anioActual}-01-01`,
     fechaFin: `${anioActual}-12-31`,
     codEmpresa: "ALL",
     agrupappal: "ALL",
     codserv: "",
+    servicio: "",
     agrupador: "ALL",
     dx1: "",
   });
 
   const authHeaders = { Authorization: `Bearer ${token}` };
+
+  const esAdmin = useMemo(() => {
+    const portal = String(user?.portal_rol || "").trim().toLowerCase();
+    if (portal === "admin") return true;
+    const legado = String(user?.rol || "").trim().toLowerCase();
+    return legado === "admin" || legado === "administrador";
+  }, [user]);
+
+  const syncUsuarioSesion = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_URL}/auth/me`, { headers: authHeaders });
+      if (res.status === 401) return handleLogout();
+      if (!res.ok) return;
+      const data = await res.json();
+      localStorage.setItem("nt_user", JSON.stringify(data));
+      setUser(data);
+    } catch {
+      /* sesión local conservada */
+    }
+  };
+
+  useEffect(() => {
+    if (token) syncUsuarioSesion();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  useEffect(() => {
+    if (!esAdmin && vistaActiva === "USUARIOS") {
+      setVistaActiva("NOTA_TECNICA");
+    }
+  }, [esAdmin, vistaActiva]);
+
+  useEffect(() => {
+    if (!toastUsuarioAdmin) return undefined;
+    const t = window.setTimeout(() => setToastUsuarioAdmin(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [toastUsuarioAdmin]);
+
+  const cargarUsuariosIntranet = async () => {
+    setCargandoUsuariosIntranet(true);
+    try {
+      const res = await fetch(`${API_URL}/usuarios`, { headers: authHeaders });
+      if (res.status === 401) return handleLogout();
+      const { data, raw, parseError } = await parseApiResponse(res);
+      if (parseError) throw new Error(raw.slice(0, 200));
+      if (!res.ok) throw new Error(mensajeErrorHttp(res, raw, data));
+      setListaUsuariosIntranet(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setToastUsuarioAdmin({ tipo: "error", mensaje: err.message || "No se pudo cargar la lista de usuarios." });
+    } finally {
+      setCargandoUsuariosIntranet(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token && esAdmin && vistaActiva === "USUARIOS") {
+      cargarUsuariosIntranet();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, esAdmin, vistaActiva]);
+
+  const resetVinculoIntranetModal = () => {
+    setBusquedaIntranet("");
+    setResultadosIntranet([]);
+    setDropdownIntranetOpen(false);
+    setPanelVincularAbierto(true);
+    setUsuarioIntranetVinculado(null);
+    setCargandoIntranet(false);
+  };
+
+  const cargarIntranetDisponibles = async (termino, { abrirLista = false } = {}) => {
+    setCargandoIntranet(true);
+    try {
+      const params = new URLSearchParams();
+      if (termino?.trim()) params.set("q", termino.trim());
+      const res = await fetch(`${API_URL}/usuarios/intranet-disponibles?${params.toString()}`, {
+        headers: authHeaders,
+      });
+      if (res.status === 401) return handleLogout();
+      const { data, raw, parseError } = await parseApiResponse(res);
+      if (parseError) throw new Error(raw.slice(0, 200));
+      if (!res.ok) throw new Error(mensajeErrorHttp(res, raw, data));
+      setResultadosIntranet(Array.isArray(data?.items) ? data.items : []);
+      if (abrirLista) setDropdownIntranetOpen(true);
+    } catch (err) {
+      setResultadosIntranet([]);
+      setErrorUsuarioAdmin(err.message || "No se pudo buscar en INTRANET_USUARIOS.");
+    } finally {
+      setCargandoIntranet(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!modalUsuarioAdminOpen || usuarioAdminEditando) return undefined;
+    if (debounceIntranetRef.current) window.clearTimeout(debounceIntranetRef.current);
+    debounceIntranetRef.current = window.setTimeout(() => {
+      if (usuarioIntranetVinculado) return;
+      cargarIntranetDisponibles(busquedaIntranet);
+    }, 250);
+    return () => {
+      if (debounceIntranetRef.current) window.clearTimeout(debounceIntranetRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busquedaIntranet, modalUsuarioAdminOpen, usuarioAdminEditando, usuarioIntranetVinculado]);
+
+  useEffect(() => {
+    if (!dropdownIntranetOpen) return undefined;
+
+    const onMouseDown = (e) => {
+      const el = intranetSearchContainerRef.current;
+      if (el && !el.contains(e.target)) {
+        setDropdownIntranetOpen(false);
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setDropdownIntranetOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [dropdownIntranetOpen]);
+
+  const seleccionarUsuarioIntranet = (item) => {
+    setUsuarioIntranetVinculado(item);
+    setFormUsuarioAdmin((p) => ({
+      ...p,
+      nombres: item.nombres || "",
+      usuario: item.usuario || "",
+      contrasena: "",
+      estado: String(item.estado || "1").trim(),
+      id_area: item.id_area ?? p.id_area,
+      id_clase: item.id_clase ?? p.id_clase,
+    }));
+    setBusquedaIntranet(item.nombres || item.usuario || "");
+    setDropdownIntranetOpen(false);
+  };
+
+  const desvincularUsuarioIntranet = () => {
+    setUsuarioIntranetVinculado(null);
+    setFormUsuarioAdmin({
+      usuario: "",
+      contrasena: "",
+      nombres: "",
+      portal_rol: "lector",
+      id_area: 1,
+      id_clase: 1,
+      estado: "1",
+    });
+    setBusquedaIntranet("");
+    setResultadosIntranet([]);
+    cargarIntranetDisponibles("");
+  };
+
+  const alternarListaIntranet = () => {
+    setDropdownIntranetOpen((prev) => {
+      if (prev) return false;
+      cargarIntranetDisponibles(busquedaIntranet, { abrirLista: true });
+      return true;
+    });
+  };
+
+  const abrirModalNuevoUsuario = () => {
+    setUsuarioAdminEditando(null);
+    setErrorUsuarioAdmin("");
+    resetVinculoIntranetModal();
+    setFormUsuarioAdmin({
+      usuario: "",
+      contrasena: "",
+      nombres: "",
+      portal_rol: "lector",
+      id_area: 1,
+      id_clase: 1,
+      estado: "1",
+    });
+    setModalUsuarioAdminOpen(true);
+  };
+
+  const abrirModalEditarUsuario = (u) => {
+    setUsuarioAdminEditando(u);
+    setErrorUsuarioAdmin("");
+    resetVinculoIntranetModal();
+    setFormUsuarioAdmin({
+      usuario: u.usuario || "",
+      contrasena: "",
+      nombres: u.nombres || "",
+      portal_rol: (u.portal_rol || "lector").toLowerCase(),
+      id_area: u.id_area ?? 1,
+      id_clase: u.id_clase ?? 1,
+      estado: String(u.estado ?? "1").trim(),
+    });
+    setModalUsuarioAdminOpen(true);
+  };
+
+  const guardarUsuarioAdmin = async (e) => {
+    e.preventDefault();
+    setErrorUsuarioAdmin("");
+    const esEdicion = Boolean(usuarioAdminEditando?.id);
+    const contrasenaTrim = formUsuarioAdmin.contrasena.trim();
+    const body = {
+      usuario: formUsuarioAdmin.usuario.trim(),
+      nombres: formUsuarioAdmin.nombres.trim(),
+      portal_rol: formUsuarioAdmin.portal_rol,
+      id_area: Number(formUsuarioAdmin.id_area) || 1,
+      id_clase: Number(formUsuarioAdmin.id_clase) || 1,
+      estado: formUsuarioAdmin.estado,
+    };
+    if (!esEdicion && usuarioIntranetVinculado?.id) {
+      body.intranet_user_id = usuarioIntranetVinculado.id;
+      if (contrasenaTrim) body.contrasena = contrasenaTrim;
+    } else if (!esEdicion) {
+      body.contrasena = contrasenaTrim;
+    } else if (contrasenaTrim) {
+      body.contrasena = contrasenaTrim;
+    }
+    if (!body.usuario || !body.nombres) {
+      setErrorUsuarioAdmin("Usuario y nombre completo son obligatorios.");
+      return;
+    }
+    if (!esEdicion && !usuarioIntranetVinculado && !contrasenaTrim) {
+      setErrorUsuarioAdmin("La contraseña es obligatoria al crear un usuario nuevo.");
+      return;
+    }
+    setCargandoUsuariosIntranet(true);
+    try {
+      const url = esEdicion
+        ? `${API_URL}/usuarios/${usuarioAdminEditando.id}`
+        : `${API_URL}/usuarios`;
+      const res = await fetch(url, {
+        method: esEdicion ? "PUT" : "POST",
+        headers: { ...authHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 401) return handleLogout();
+      const { data, raw, parseError } = await parseApiResponse(res);
+      if (parseError) throw new Error(raw.slice(0, 200));
+      if (!res.ok) throw new Error(mensajeErrorHttp(res, raw, data));
+      setModalUsuarioAdminOpen(false);
+      resetVinculoIntranetModal();
+      setToastUsuarioAdmin({
+        tipo: "ok",
+        mensaje: esEdicion
+          ? "Usuario actualizado correctamente."
+          : usuarioIntranetVinculado
+            ? "Acceso al portal habilitado correctamente."
+            : "Usuario creado correctamente.",
+      });
+      await cargarUsuariosIntranet();
+    } catch (err) {
+      setErrorUsuarioAdmin(err.message || "Error al guardar el usuario.");
+    } finally {
+      setCargandoUsuariosIntranet(false);
+    }
+  };
+
+  const ejecutarEliminarUsuario = async () => {
+    if (!confirmEliminarUsuario?.id) return;
+    setCargandoUsuariosIntranet(true);
+    try {
+      const res = await fetch(`${API_URL}/usuarios/${confirmEliminarUsuario.id}`, {
+        method: "DELETE",
+        headers: authHeaders,
+      });
+      if (res.status === 401) return handleLogout();
+      const { data, raw, parseError } = await parseApiResponse(res);
+      if (parseError) throw new Error(raw.slice(0, 200));
+      if (!res.ok) throw new Error(mensajeErrorHttp(res, raw, data));
+      setConfirmEliminarUsuario(null);
+      setToastUsuarioAdmin({ tipo: "ok", mensaje: "Usuario eliminado." });
+      await cargarUsuariosIntranet();
+    } catch (err) {
+      setToastUsuarioAdmin({ tipo: "error", mensaje: err.message || "No se pudo eliminar el usuario." });
+    } finally {
+      setCargandoUsuariosIntranet(false);
+    }
+  };
+
+  const usuariosAdminFiltrados = useMemo(() => {
+    const q = busquedaUsuariosAdmin.trim().toLowerCase();
+    return listaUsuariosIntranet.filter((u) => {
+      if (filtroRolUsuariosAdmin !== "ALL") {
+        const rol = (u.portal_rol || "lector").toLowerCase();
+        if (filtroRolUsuariosAdmin === "admin" && rol !== "admin") return false;
+        if (filtroRolUsuariosAdmin === "lector" && rol !== "lector") return false;
+      }
+      if (!q) return true;
+      const blob = `${u.usuario} ${u.nombres}`.toLowerCase();
+      return blob.includes(q);
+    });
+  }, [listaUsuariosIntranet, busquedaUsuariosAdmin, filtroRolUsuariosAdmin]);
 
   const abortPgpRequests = () => {
     if (pgpAbortControllerRef.current) {
@@ -391,6 +932,8 @@ export default function App() {
     pgpRequestIdRef.current += 1;
     setCargandoPgp(false);
     setCargandoDetallePgp(false);
+    setLoadingMedOncologicos(false);
+    setLoadingMedicos(false);
   };
 
   useEffect(() => {
@@ -407,6 +950,7 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem("nt_token");
     localStorage.removeItem("nt_user");
+    pgpClientCacheRef.current.clear();
     setToken("");
     setUser(null);
     setNota(null);
@@ -418,6 +962,10 @@ export default function App() {
     setResumenPgp([]);
     setDetallePacientesPgp([]);
     setRankingAgrupappalPgp([]);
+    setPgpMedOncologicos([]);
+    setBusquedaMedOncologico("");
+    setPgpMedicos([]);
+    setBusquedaMedico("");
     setComparativoPgp(null);
     setTotalAlertasCriticas(0);
     setPgpConfigurado(true);
@@ -428,6 +976,9 @@ export default function App() {
     setPgpAgrupappal("ALL");
     setOpcionesAgrupappal([]);
     setPgpCodservInput("");
+    setPgpServicio("");
+    setSugerenciasServicio([]);
+    setDropdownServicioOpen(false);
     setDetalleServicioModal(null);
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
@@ -443,6 +994,7 @@ export default function App() {
       codEmpresa: "ALL",
       agrupappal: "ALL",
       codserv: "",
+      servicio: "",
       agrupador: "ALL",
       dx1: "",
     });
@@ -554,8 +1106,74 @@ export default function App() {
     [navegarA, nota?.agrupadores, callbacksTourGuia]
   );
 
-  const buildParamsDetallePgp = (filtros, ordenTotal = "default") =>
-    new URLSearchParams({
+  const limpiarCachePgpCliente = useCallback(() => {
+    pgpClientCacheRef.current.clear();
+  }, []);
+
+  const pgpUrlEnCache = useCallback((url) => {
+    const hit = pgpClientCacheRef.current.get(url);
+    if (!hit) return false;
+    return Date.now() - hit.ts < PGP_CLIENT_CACHE_TTL_MS;
+  }, []);
+
+  const fetchJsonConCache = useCallback(
+    async (url, { signal, forceRefresh = false } = {}) => {
+      const now = Date.now();
+      if (!forceRefresh) {
+        const hit = pgpClientCacheRef.current.get(url);
+        if (hit && now - hit.ts < PGP_CLIENT_CACHE_TTL_MS) {
+          return hit.data;
+        }
+      }
+      const res = await fetch(url, { headers: authHeaders, signal });
+      if (res.status === 401) {
+        handleLogout();
+        throw new Error("Sesión expirada");
+      }
+      if (!res.ok) throw new Error(`Error HTTP ${res.status}`);
+      const data = await res.json();
+      pgpClientCacheRef.current.set(url, { ts: now, data });
+      return data;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [token]
+  );
+
+  const aplicarPayloadResumenPgp = useCallback((data, agrPpal, codServVal, servicioFiltro, agr, dx1Val, fIni, fFin, codEmp) => {
+    setPgpConfigurado(data.configurado !== false);
+    setResumenPgp(data.data || []);
+    if (Array.isArray(data.agrupadores)) {
+      setOpcionesAgrupador(data.agrupadores);
+    }
+    let agrupappalAplicado = agrPpal || "ALL";
+    let codservAplicado = (codServVal || "").trim();
+    const servicioAplicado = servicioFiltro;
+    if (Array.isArray(data.agrupappales)) {
+      setOpcionesAgrupappal(data.agrupappales);
+      if (agrupappalAplicado !== "ALL" && !data.agrupappales.includes(agrupappalAplicado)) {
+        setPgpAgrupappal("ALL");
+        agrupappalAplicado = "ALL";
+      }
+    }
+    if (typeof data.pacientes_unicos_rango === "number") {
+      setPacientesUnicosRango(data.pacientes_unicos_rango);
+    }
+    setRankingAgrupappalPgp(Array.isArray(data.ranking_agrupappal) ? data.ranking_agrupappal : []);
+    setPaginaPacientes(1);
+    setPgpFiltrosAplicados({
+      fechaInicio: fIni,
+      fechaFin: fFin,
+      codEmpresa: codEmp || "ALL",
+      agrupappal: agrupappalAplicado,
+      codserv: codservAplicado,
+      servicio: servicioAplicado,
+      agrupador: agr || "ALL",
+      dx1: (dx1Val || "").trim(),
+    });
+  }, []);
+
+  const buildParamsDetallePgp = (filtros, ordenTotal = "default") => {
+    const params = new URLSearchParams({
       fecha_inicio: filtros.fechaInicio,
       fecha_fin: filtros.fechaFin,
       codempresa: filtros.codEmpresa || "ALL",
@@ -565,24 +1183,65 @@ export default function App() {
       dx1: (filtros.dx1 || "").trim(),
       orden_total: ordenTotal || "default",
     });
+    const serv = (filtros.servicio || "").trim();
+    if (serv) params.set("servicio", serv);
+    return params;
+  };
+
+  const prefetchPgpVistasEnSegundoPlano = useCallback(
+    (idNota) => {
+      if (!idNota || !token) return;
+      const anio = new Date().getFullYear();
+      const fIni = `${anio}-01-01`;
+      const fFin = `${anio}-12-31`;
+      const base = new URLSearchParams({
+        fecha_inicio: fIni,
+        fecha_fin: fFin,
+        codempresa: "ALL",
+        agrupappal: "ALL",
+        codserv: "",
+        agrupador: "ALL",
+        dx1: "",
+      });
+      const urls = [
+        `${API_URL}/notas-tecnicas/${idNota}/pgp-resumen-mensual?${base.toString()}`,
+        `${API_URL}/notas-tecnicas/${idNota}/pgp-medicamentos-oncologicos?${base.toString()}`,
+        `${API_URL}/notas-tecnicas/${idNota}/pgp-medicos?${base.toString()}`,
+        `${API_URL}/notas-tecnicas/${idNota}/pgp-comparativo?anio=${anio}&codempresa=ALL`,
+        `${API_URL}/notas-tecnicas/${idNota}/pgp-comparativo-servicios?anio=${anio}&codempresa=ALL`,
+      ];
+      const paramsDetalle = buildParamsDetallePgp(
+        {
+          fechaInicio: fIni,
+          fechaFin: fFin,
+          codEmpresa: "ALL",
+          agrupappal: "ALL",
+          codserv: "",
+          servicio: "",
+          agrupador: "ALL",
+          dx1: "",
+        },
+        "default"
+      );
+      urls.push(`${API_URL}/notas-tecnicas/${idNota}/pgp-detalle-pacientes?${paramsDetalle.toString()}`);
+      urls.forEach((url) => {
+        if (pgpUrlEnCache(url)) return;
+        fetchJsonConCache(url, {}).catch(() => {});
+      });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [token, fetchJsonConCache, pgpUrlEnCache]
+  );
 
   const cargarDetallePacientesPgp = async (ordenTotal = pgpOrdenTotal) => {
     if (!nota?.id_nota) return;
-    pgpRequestIdRef.current += 1;
     const requestId = ++pgpDetalleRequestIdRef.current;
-    setCargandoDetallePgp(true);
     const params = buildParamsDetallePgp(pgpFiltrosAplicados, ordenTotal);
+    const url = `${API_URL}/notas-tecnicas/${nota.id_nota}/pgp-detalle-pacientes?${params.toString()}`;
+    const enCache = pgpUrlEnCache(url);
+    if (!enCache) setCargandoDetallePgp(true);
     try {
-      const res = await fetch(
-        `${API_URL}/notas-tecnicas/${nota.id_nota}/pgp-detalle-pacientes?${params.toString()}`,
-        { headers: authHeaders }
-      );
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
-      if (!res.ok) throw new Error("Error cargando detalle de pacientes PGP");
-      const data = await res.json();
+      const data = await fetchJsonConCache(url, {});
       if (requestId !== pgpDetalleRequestIdRef.current) return;
       setDetallePacientesPgp(data.data || []);
       if (data.configurado === false) {
@@ -611,6 +1270,9 @@ export default function App() {
     cargarDetallePacientesPgp("default");
   };
 
+  const normalizarItemsPgp = (data) =>
+    Array.isArray(data?.items) ? data.items : Array.isArray(data) ? data : [];
+
   const cargarDatosPgp = async (
     idNota = nota?.id_nota,
     fIni = pgpFechaInicio,
@@ -620,8 +1282,14 @@ export default function App() {
     codServVal = pgpCodservInput,
     agr = pgpAgrupador,
     dx1Val = pgpDx1Input,
-    ordenTotal = pgpOrdenTotal
+    ordenTotal = pgpOrdenTotal,
+    servicioOverride = null,
+    forceRefresh = false
   ) => {
+    const servicioFiltro =
+      servicioOverride !== null && servicioOverride !== undefined
+        ? String(servicioOverride).trim()
+        : (pgpServicio || "").trim();
     if (!idNota) {
       setCargandoPgp(false);
       setCargandoDetallePgp(false);
@@ -635,8 +1303,6 @@ export default function App() {
     pgpAbortControllerRef.current = controller;
 
     const currentRequestId = ++pgpRequestIdRef.current;
-    setCargandoPgp(true);
-    setCargandoDetallePgp(true);
 
     const params = new URLSearchParams({
       fecha_inicio: fIni,
@@ -647,60 +1313,11 @@ export default function App() {
       agrupador: agr || "ALL",
       dx1: (dx1Val || "").trim(),
     });
+    if (servicioFiltro) params.set("servicio", servicioFiltro);
 
-    const reqResumen = fetch(
-      `${API_URL}/notas-tecnicas/${idNota}/pgp-resumen-mensual?${params.toString()}`,
-      { headers: authHeaders, signal: controller.signal }
-    )
-      .then(async (res) => {
-        if (res.status === 401) {
-          handleLogout();
-          throw new Error("Sesión expirada");
-        }
-        if (!res.ok) throw new Error("Error cargando resumen mensual PGP");
-        const data = await res.json();
-        if (currentRequestId !== pgpRequestIdRef.current) return;
-        setPgpConfigurado(data.configurado !== false);
-        setResumenPgp(data.data || []);
-        if (Array.isArray(data.agrupadores)) {
-          setOpcionesAgrupador(data.agrupadores);
-        }
-        let agrupappalAplicado = agrPpal || "ALL";
-        let codservAplicado = (codServVal || "").trim();
-        if (Array.isArray(data.agrupappales)) {
-          setOpcionesAgrupappal(data.agrupappales);
-          if (agrupappalAplicado !== "ALL" && !data.agrupappales.includes(agrupappalAplicado)) {
-            setPgpAgrupappal("ALL");
-            agrupappalAplicado = "ALL";
-          }
-        }
-        if (typeof data.pacientes_unicos_rango === "number") {
-          setPacientesUnicosRango(data.pacientes_unicos_rango);
-        }
-        setRankingAgrupappalPgp(
-          Array.isArray(data.ranking_agrupappal) ? data.ranking_agrupappal : []
-        );
-        setPaginaPacientes(1);
-        setPgpFiltrosAplicados({
-          fechaInicio: fIni,
-          fechaFin: fFin,
-          codEmpresa: codEmp || "ALL",
-          agrupappal: agrupappalAplicado,
-          codserv: codservAplicado,
-          agrupador: agr || "ALL",
-          dx1: (dx1Val || "").trim(),
-        });
-      })
-      .catch((err) => {
-        if (err.name !== "AbortError") {
-          console.error("Error resumen PGP:", err);
-        }
-      })
-      .finally(() => {
-        if (currentRequestId === pgpRequestIdRef.current) {
-          setCargandoPgp(false);
-        }
-      });
+    const urlResumen = `${API_URL}/notas-tecnicas/${idNota}/pgp-resumen-mensual?${params.toString()}`;
+    const urlMedOncologicos = `${API_URL}/notas-tecnicas/${idNota}/pgp-medicamentos-oncologicos?${params.toString()}`;
+    const urlMedicos = `${API_URL}/notas-tecnicas/${idNota}/pgp-medicos?${params.toString()}`;
 
     const paramsDetalle = buildParamsDetallePgp(
       {
@@ -709,23 +1326,62 @@ export default function App() {
         codEmpresa: codEmp || "ALL",
         agrupappal: agrPpal || "ALL",
         codserv: (codServVal || "").trim(),
+        servicio: servicioFiltro,
         agrupador: agr || "ALL",
         dx1: (dx1Val || "").trim(),
       },
       ordenTotal
     );
+    const urlDetalle = `${API_URL}/notas-tecnicas/${idNota}/pgp-detalle-pacientes?${paramsDetalle.toString()}`;
 
-    const reqDetalle = fetch(
-      `${API_URL}/notas-tecnicas/${idNota}/pgp-detalle-pacientes?${paramsDetalle.toString()}`,
-      { headers: authHeaders, signal: controller.signal }
-    )
-      .then(async (res) => {
-        if (res.status === 401) {
-          handleLogout();
-          throw new Error("Sesión expirada");
-        }
-        if (!res.ok) throw new Error("Error cargando detalle de pacientes PGP");
-        const data = await res.json();
+    const resumenCacheado = !forceRefresh && pgpUrlEnCache(urlResumen);
+    const medOncoCacheado = !forceRefresh && pgpUrlEnCache(urlMedOncologicos);
+    const medicosCacheado = !forceRefresh && pgpUrlEnCache(urlMedicos);
+    const detalleCacheado = !forceRefresh && pgpUrlEnCache(urlDetalle);
+
+    if (!resumenCacheado || !medOncoCacheado || !medicosCacheado) {
+      setCargandoPgp(true);
+    }
+    if (!medOncoCacheado) setLoadingMedOncologicos(true);
+    if (!medicosCacheado) setLoadingMedicos(true);
+    if (!detalleCacheado) setCargandoDetallePgp(true);
+
+    const fetchOpts = { signal: controller.signal, forceRefresh };
+
+    try {
+      const [dataResumen, dataMedOnco, dataMedicos] = await Promise.all([
+        fetchJsonConCache(urlResumen, fetchOpts),
+        fetchJsonConCache(urlMedOncologicos, fetchOpts),
+        fetchJsonConCache(urlMedicos, fetchOpts),
+      ]);
+      if (currentRequestId !== pgpRequestIdRef.current) return;
+      aplicarPayloadResumenPgp(
+        dataResumen,
+        agrPpal,
+        codServVal,
+        servicioFiltro,
+        agr,
+        dx1Val,
+        fIni,
+        fFin,
+        codEmp
+      );
+      setPgpMedOncologicos(normalizarItemsPgp(dataMedOnco));
+      setPgpMedicos(normalizarItemsPgp(dataMedicos));
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        console.error("Error cargando resumen/KPIs PGP:", err);
+      }
+    } finally {
+      if (currentRequestId === pgpRequestIdRef.current) {
+        setCargandoPgp(false);
+        setLoadingMedOncologicos(false);
+        setLoadingMedicos(false);
+      }
+    }
+
+    fetchJsonConCache(urlDetalle, fetchOpts)
+      .then((data) => {
         if (currentRequestId !== pgpRequestIdRef.current) return;
         setDetallePacientesPgp(data.data || []);
         if (data.configurado === false) {
@@ -742,29 +1398,45 @@ export default function App() {
           setCargandoDetallePgp(false);
         }
       });
+  };
 
-    await Promise.allSettled([reqResumen, reqDetalle]);
+  const cargarDatosPgpConServicio = (valorServicio) => {
+    const serv = String(valorServicio ?? pgpServicio ?? "").trim();
+    if (valorServicio !== null && valorServicio !== undefined) {
+      setPgpServicio(serv);
+    }
+    setDropdownServicioOpen(false);
+    setPaginaPacientes(1);
+    cargarDatosPgp(
+      nota?.id_nota,
+      pgpFechaInicio,
+      pgpFechaFin,
+      pgpCodEmpresa,
+      pgpAgrupappal,
+      pgpCodservInput,
+      pgpAgrupador,
+      pgpDx1Input,
+      pgpOrdenTotal,
+      serv
+    );
   };
 
   const cargarComparativoPgp = async (
     idNota = nota?.id_nota,
     anio = compAnio,
-    codEmp = compCodEmpresa
+    codEmp = compCodEmpresa,
+    forceRefresh = false
   ) => {
     if (!idNota) return;
-    setCargandoComparativo(true);
+    const params = new URLSearchParams({
+      anio: String(anio),
+      codempresa: codEmp || "ALL",
+    });
+    const url = `${API_URL}/notas-tecnicas/${idNota}/pgp-comparativo?${params.toString()}`;
+    const enCache = !forceRefresh && pgpUrlEnCache(url);
+    if (!enCache) setCargandoComparativo(true);
     try {
-      const params = new URLSearchParams({
-        anio: String(anio),
-        codempresa: codEmp || "ALL",
-      });
-      const res = await fetch(
-        `${API_URL}/notas-tecnicas/${idNota}/pgp-comparativo?${params.toString()}`,
-        { headers: authHeaders }
-      );
-      if (res.status === 401) return handleLogout();
-      if (!res.ok) throw new Error("Error cargando comparativo PGP");
-      const data = await res.json();
+      const data = await fetchJsonConCache(url, { forceRefresh });
       setComparativoPgp(data);
       const crit = data?.resumen_anual?.total_alertas_criticas;
       setTotalAlertasCriticas(typeof crit === "number" ? crit : 0);
@@ -779,10 +1451,67 @@ export default function App() {
 
   useEffect(() => {
     if (token && nota?.id_nota) {
-      cargarComparativoPgp(nota.id_nota, compAnio, compCodEmpresa);
+      if (vistaActiva === "COMPARATIVO_PGP") {
+        cargarComparativoPgp(nota.id_nota, compAnio, compCodEmpresa);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nota?.id_nota, compAnio, compCodEmpresa]);
+  }, [nota?.id_nota, compAnio, compCodEmpresa, vistaActiva]);
+
+  useEffect(() => {
+    if (token && nota?.id_nota) {
+      prefetchPgpVistasEnSegundoPlano(nota.id_nota);
+    }
+  }, [token, nota?.id_nota, prefetchPgpVistasEnSegundoPlano]);
+
+  const cargarComparativoServicios = async (
+    idNota = nota?.id_nota,
+    anio = compSrvAnio,
+    codEmp = compSrvCodEmpresa,
+    autoMes = !compSrvMesAutoRef.current,
+    forceRefresh = false
+  ) => {
+    if (!idNota) return;
+    const params = new URLSearchParams({
+      anio: String(anio),
+      codempresa: codEmp || "ALL",
+    });
+    const url = `${API_URL}/notas-tecnicas/${idNota}/pgp-comparativo-servicios?${params.toString()}`;
+    const enCache = !forceRefresh && pgpUrlEnCache(url);
+    if (!enCache) setCargandoComparativoServicios(true);
+    try {
+      const data = await fetchJsonConCache(url, { forceRefresh });
+      setComparativoServicios(data);
+      if (autoMes && data?.totales_mes) {
+        let mejorMes = "ALL";
+        let mejorEjecutado = 0;
+        for (let m = 1; m <= 12; m += 1) {
+          const mk = String(m).padStart(2, "0");
+          const ej = Number(data.totales_mes[mk]?.ejecutado) || 0;
+          if (ej >= mejorEjecutado) {
+            mejorEjecutado = ej;
+            mejorMes = mk;
+          }
+        }
+        if (mejorEjecutado > 0) {
+          setCompSrvMesFiltro(mejorMes);
+        }
+        compSrvMesAutoRef.current = true;
+      }
+    } catch (err) {
+      console.error("Error comparativo servicios:", err);
+      setComparativoServicios(null);
+    } finally {
+      setCargandoComparativoServicios(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token && vistaActiva === "COMPARATIVO_SERVICIOS" && nota?.id_nota) {
+      cargarComparativoServicios(nota.id_nota, compSrvAnio, compSrvCodEmpresa);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vistaActiva, nota?.id_nota, compSrvAnio, compSrvCodEmpresa]);
 
   const auditarPacientesDesdeComparativo = (alerta) => {
     if (!nota?.id_nota || !alerta) return;
@@ -803,11 +1532,44 @@ export default function App() {
         : "ALL";
     setPgpAgrupappal(agrPpal);
     setPgpCodservInput("");
+    setPgpServicio("");
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
     setVistaActiva("PACIENTES_PGP");
     setSubVistaPgp("DETALLE");
     cargarDatosPgp(nota.id_nota, ini, fin, codEmp, agrPpal, "", "ALL", "");
+  };
+
+  const auditarCupsDesdeComparativoServicios = (item, mesOverride = null) => {
+    if (!nota?.id_nota || !item?.codigo_cups) return;
+    const anio = compSrvAnio;
+    const mk = mesOverride || (compSrvMesFiltro === "ALL" ? "01" : compSrvMesFiltro);
+    const ultimoDia = new Date(anio, parseInt(mk, 10), 0).getDate();
+    const ini = `${anio}-${mk}-01`;
+    const fin = `${anio}-${mk}-${String(ultimoDia).padStart(2, "0")}`;
+    setPgpFechaInicio(ini);
+    setPgpFechaFin(fin);
+    setPgpCodEmpresa(compSrvCodEmpresa || "ALL");
+    setPgpAgrupappal("ALL");
+    setPgpCodservInput(String(item.codigo_cups));
+    setPgpServicio("");
+    setPgpAgrupador("ALL");
+    setPgpDx1Input("");
+    setVistaActiva("PACIENTES_PGP");
+    setSubVistaPgp("DETALLE");
+    setPaginaPacientes(1);
+    cargarDatosPgp(
+      nota.id_nota,
+      ini,
+      fin,
+      compSrvCodEmpresa || "ALL",
+      "ALL",
+      String(item.codigo_cups),
+      "ALL",
+      "",
+      "default",
+      ""
+    );
   };
 
   useEffect(() => {
@@ -853,6 +1615,9 @@ export default function App() {
       if (dropdownAgrupappalRef.current && !dropdownAgrupappalRef.current.contains(event.target)) {
         setDropdownAgrupappalOpen(false);
       }
+      if (dropdownServicioRef.current && !dropdownServicioRef.current.contains(event.target)) {
+        setDropdownServicioOpen(false);
+      }
       if (dropdownCompMesRef.current && !dropdownCompMesRef.current.contains(event.target)) {
         setDropdownCompMesOpen(false);
       }
@@ -861,6 +1626,18 @@ export default function App() {
       }
       if (dropdownCompEstadoRef.current && !dropdownCompEstadoRef.current.contains(event.target)) {
         setDropdownCompEstadoOpen(false);
+      }
+      if (dropdownCompSrvMesRef.current && !dropdownCompSrvMesRef.current.contains(event.target)) {
+        setDropdownCompSrvMesOpen(false);
+      }
+      if (dropdownCompSrvEmpresaRef.current && !dropdownCompSrvEmpresaRef.current.contains(event.target)) {
+        setDropdownCompSrvEmpresaOpen(false);
+      }
+      if (dropdownCompSrvEstadoRef.current && !dropdownCompSrvEstadoRef.current.contains(event.target)) {
+        setDropdownCompSrvEstadoOpen(false);
+      }
+      if (dropdownCompSrvAgrupadorRef.current && !dropdownCompSrvAgrupadorRef.current.contains(event.target)) {
+        setDropdownCompSrvAgrupadorOpen(false);
       }
       if (menuGuiaRef.current && !menuGuiaRef.current.contains(event.target)) {
         setMenuGuiaOpen(false);
@@ -871,6 +1648,11 @@ export default function App() {
         setDropdownCompMesOpen(false);
         setDropdownCompEmpresaOpen(false);
         setDropdownCompEstadoOpen(false);
+        setDropdownCompSrvMesOpen(false);
+        setDropdownCompSrvEmpresaOpen(false);
+        setDropdownCompSrvEstadoOpen(false);
+        setDropdownCompSrvAgrupadorOpen(false);
+        setDropdownServicioOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -880,6 +1662,50 @@ export default function App() {
       document.removeEventListener("keydown", handleEscapeDropdowns);
     };
   }, []);
+
+  useEffect(() => {
+    const q = pgpServicio.trim();
+    if (!token || !nota?.id_nota || vistaActiva !== "PACIENTES_PGP") return undefined;
+
+    if (q.length < 2) {
+      setSugerenciasServicio([]);
+      setLoadingSugerenciasServicio(false);
+      return undefined;
+    }
+
+    setLoadingSugerenciasServicio(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          q,
+          fecha_inicio: pgpFechaInicio,
+          fecha_fin: pgpFechaFin,
+          codempresa: pgpCodEmpresa || "ALL",
+        });
+        const res = await fetch(
+          `${API_URL}/notas-tecnicas/${nota.id_nota}/pgp-servicios-sugerencias?${params.toString()}`,
+          { headers: authHeaders }
+        );
+        if (res.status === 401) {
+          handleLogout();
+          return;
+        }
+        if (!res.ok) throw new Error("Error cargando sugerencias de servicio");
+        const data = await res.json();
+        const items = Array.isArray(data?.items) ? data.items : [];
+        setSugerenciasServicio(items);
+        if (items.length > 0) setDropdownServicioOpen(true);
+      } catch (err) {
+        console.error("Error sugerencias servicio PGP:", err);
+        setSugerenciasServicio([]);
+      } finally {
+        setLoadingSugerenciasServicio(false);
+      }
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pgpServicio, nota?.id_nota, pgpFechaInicio, pgpFechaFin, pgpCodEmpresa, token, vistaActiva]);
 
   const handleImportExcel = async (e) => {
     const file = e.target.files?.[0];
@@ -1281,6 +2107,14 @@ export default function App() {
     });
   }, [resumenPgp]);
 
+  const techoMensualGraficaPgp = useMemo(() => {
+    if (!calculos) return 0;
+    const emp = pgpFiltrosAplicados.codEmpresa || "ALL";
+    if (emp === "10243") return Number(calculos.valorContributivo) || 0;
+    if (emp === "10244") return Number(calculos.valorSubsidiado) || 0;
+    return Number(calculos.valorTotalMesGlobal) || 0;
+  }, [calculos, pgpFiltrosAplicados.codEmpresa]);
+
   const { rankingAgrupappalChart, totalAnalizadoAgrupappal } = useMemo(() => {
     const base = Array.isArray(rankingAgrupappalPgp) ? rankingAgrupappalPgp : [];
     const totalAnalizado = base.reduce((acc, item) => acc + (Number(item.total) || 0), 0);
@@ -1297,6 +2131,98 @@ export default function App() {
     });
     return { rankingAgrupappalChart: chart, totalAnalizadoAgrupappal: totalAnalizado };
   }, [rankingAgrupappalPgp]);
+
+  const listaMedOncologicosPgp = useMemo(() => {
+    if (Array.isArray(pgpMedOncologicos)) return pgpMedOncologicos;
+    if (Array.isArray(pgpMedOncologicos?.items)) return pgpMedOncologicos.items;
+    return [];
+  }, [pgpMedOncologicos]);
+
+  const medOncologicosFiltrados = useMemo(() => {
+    const base = listaMedOncologicosPgp;
+    const q = busquedaMedOncologico.trim().toLowerCase();
+    const filtrados = !q
+      ? [...base]
+      : base.filter((item) => {
+          const cod = String(item?.codserv ?? "").toLowerCase();
+          const srv = String(item?.servicio ?? "").toLowerCase();
+          return cod.includes(q) || srv.includes(q);
+        });
+    filtrados.sort((a, b) => {
+      if (metricaMedOncologicos === "valor") {
+        return Number(b?.valor_total ?? 0) - Number(a?.valor_total ?? 0);
+      }
+      return Number(b?.cantidad_consumida ?? 0) - Number(a?.cantidad_consumida ?? 0);
+    });
+    return filtrados;
+  }, [listaMedOncologicosPgp, busquedaMedOncologico, metricaMedOncologicos]);
+
+  const medOncologicosChartData = useMemo(() => {
+    const metricKey = metricaMedOncologicos === "valor" ? "valor_total" : "cantidad_consumida";
+    return medOncologicosFiltrados.map((item) => {
+      const etiquetaFull = `${item.codserv || "SIN_CODIGO"} · ${item.servicio || "SIN DESCRIPCIÓN"}`;
+      const etiquetaCorta =
+        etiquetaFull.length > 45 ? `${etiquetaFull.slice(0, 44)}…` : etiquetaFull;
+      return {
+        ...item,
+        etiquetaCorta,
+        etiquetaFull,
+        barValue: Number(item[metricKey]) || 0,
+      };
+    });
+  }, [medOncologicosFiltrados, metricaMedOncologicos]);
+
+  const medOncologicosChartVisible = useMemo(() => {
+    const base = Array.isArray(medOncologicosChartData) ? medOncologicosChartData : [];
+    if (verTodosMedOncologicos) return base;
+    return base.slice(0, 15);
+  }, [medOncologicosChartData, verTodosMedOncologicos]);
+
+  const listaMedicosPgp = useMemo(() => {
+    if (Array.isArray(pgpMedicos)) return pgpMedicos;
+    if (Array.isArray(pgpMedicos?.items)) return pgpMedicos.items;
+    return [];
+  }, [pgpMedicos]);
+
+  const medicosFiltrados = useMemo(() => {
+    const base = listaMedicosPgp;
+    const q = busquedaMedico.trim().toLowerCase();
+    const filtrados = !q
+      ? [...base]
+      : base.filter((item) => {
+          const med = String(item?.medico ?? "").toLowerCase();
+          const esp = String(item?.especialidad ?? "").toLowerCase();
+          return med.includes(q) || esp.includes(q);
+        });
+    filtrados.sort((a, b) => {
+      if (metricaMedicos === "valor") {
+        return Number(b?.valor_total ?? 0) - Number(a?.valor_total ?? 0);
+      }
+      return Number(b?.cantidad_atenciones ?? 0) - Number(a?.cantidad_atenciones ?? 0);
+    });
+    return filtrados;
+  }, [listaMedicosPgp, busquedaMedico, metricaMedicos]);
+
+  const medicosChartData = useMemo(() => {
+    const metricKey = metricaMedicos === "valor" ? "valor_total" : "cantidad_atenciones";
+    return medicosFiltrados.map((item) => {
+      const etiquetaFull = `${item.medico || "SIN MÉDICO"} · ${item.especialidad || "SIN ESPECIALIDAD"}`;
+      const etiquetaCorta =
+        etiquetaFull.length > 45 ? `${etiquetaFull.slice(0, 44)}…` : etiquetaFull;
+      return {
+        ...item,
+        etiquetaCorta,
+        etiquetaFull,
+        barValue: Number(item[metricKey]) || 0,
+      };
+    });
+  }, [medicosFiltrados, metricaMedicos]);
+
+  const medicosChartVisible = useMemo(() => {
+    const base = Array.isArray(medicosChartData) ? medicosChartData : [];
+    if (verTodosMedicos) return base;
+    return base.slice(0, 15);
+  }, [medicosChartData, verTodosMedicos]);
 
   const detallePacientesFiltrados = useMemo(() => {
     const base = Array.isArray(detallePacientesPgp) ? detallePacientesPgp : [];
@@ -1367,6 +2293,7 @@ export default function App() {
       pgpCodEmpresa !== pgpFiltrosAplicados.codEmpresa ||
       pgpAgrupappal !== pgpFiltrosAplicados.agrupappal ||
       (pgpCodservInput || "").trim() !== (pgpFiltrosAplicados.codserv || "").trim() ||
+      (pgpServicio || "").trim() !== (pgpFiltrosAplicados.servicio || "").trim() ||
       pgpAgrupador !== pgpFiltrosAplicados.agrupador ||
       (pgpDx1Input || "").trim() !== (pgpFiltrosAplicados.dx1 || "").trim(),
     [
@@ -1375,6 +2302,7 @@ export default function App() {
       pgpCodEmpresa,
       pgpAgrupappal,
       pgpCodservInput,
+      pgpServicio,
       pgpAgrupador,
       pgpDx1Input,
       pgpFiltrosAplicados,
@@ -1386,6 +2314,7 @@ export default function App() {
     setDropdownEmpresaOpen(false);
     setDropdownAgrupadorOpen(false);
     setDropdownAgrupappalOpen(false);
+    setDropdownServicioOpen(false);
     setPaginaPacientes(1);
     cargarDatosPgp(
       nota.id_nota,
@@ -1402,10 +2331,12 @@ export default function App() {
   const tieneAgrupadorSeleccionado = pgpAgrupador !== "ALL";
   const tieneDx1Escrito = pgpDx1Input.trim().length > 0;
   const tieneCodservEscrito = pgpCodservInput.trim().length > 0;
+  const tieneServicioEscrito = pgpServicio.trim().length > 0;
   const hayFiltrosActivos =
     pgpCodEmpresa !== "ALL" ||
     pgpAgrupappal !== "ALL" ||
     tieneCodservEscrito ||
+    tieneServicioEscrito ||
     tieneAgrupadorSeleccionado ||
     tieneDx1Escrito;
 
@@ -1414,6 +2345,9 @@ export default function App() {
     setPgpAgrupappal("ALL");
     setBusquedaAgrupappal("");
     setPgpCodservInput("");
+    setPgpServicio("");
+    setSugerenciasServicio([]);
+    setDropdownServicioOpen(false);
     setPgpAgrupador("ALL");
     setPgpDx1Input("");
     setBusquedaAgrupador("");
@@ -1496,6 +2430,187 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemsComparativoVisibles, compMesFiltro]);
 
+  const calcCompSrvValoresItem = (item) => {
+    const pactadoMensual = Number(item.techo_mensual_nt) || 0;
+    const frecPactadaMes = Number(item.frecuencia_pactada_mes) || 0;
+    if (compSrvMesFiltro === "ALL") {
+      const cantidadAnual = Object.values(item.meses || {}).reduce(
+        (acc, m) => acc + (Number(m?.cantidad) || 0),
+        0
+      );
+      return {
+        pactado: pactadoMensual * 12,
+        ejecutado: Number(item.total_anual_ejecutado) || 0,
+        frecPactada: frecPactadaMes * 12,
+        cantidadReal: cantidadAnual,
+        celda: null,
+      };
+    }
+    const celda = item.meses?.[compSrvMesFiltro] || {};
+    return {
+      pactado: pactadoMensual,
+      ejecutado: Number(celda.ejecutado) || 0,
+      frecPactada: frecPactadaMes,
+      cantidadReal: Number(celda.cantidad) || 0,
+      celda,
+    };
+  };
+
+  const obtenerEstadoFilaCompServ = (item) => {
+    const { pactado, ejecutado, celda } = calcCompSrvValoresItem(item);
+    const estadoRaw =
+      celda?.estado ||
+      (ejecutado <= 0 ? "SIN_CONSUMO" : pactado > 0 && ejecutado / pactado > 1
+        ? "CRITICA"
+        : pactado > 0 && ejecutado / pactado >= 0.85
+          ? "PREVENTIVA"
+          : "OK");
+    return String(estadoRaw).toUpperCase().replace(/\s+/g, "_");
+  };
+
+  const alternarOrdenEjecutadoServicios = () => {
+    setOrdenEjecutadoServicios((prev) =>
+      prev === "default" ? "desc" : prev === "desc" ? "asc" : "default"
+    );
+    setPaginaCompServicios(1);
+  };
+
+  const opcionesCompSrvMesFiltradas = useMemo(() => {
+    const q = busquedaCompSrvMes.trim().toLowerCase();
+    if (!q) return COMP_MESES_OPTS;
+    return COMP_MESES_OPTS.filter((opt) => opt.label.toLowerCase().includes(q));
+  }, [busquedaCompSrvMes]);
+
+  const agrupadoresNtOpciones = useMemo(() => {
+    const desdeApi = Array.isArray(comparativoServicios?.agrupadores_nt)
+      ? comparativoServicios.agrupadores_nt
+      : [];
+    if (desdeApi.length) return desdeApi;
+    const s = new Set();
+    (comparativoServicios?.items || []).forEach((i) => {
+      if (i.agrupador_nt) s.add(i.agrupador_nt);
+    });
+    return [...s].sort();
+  }, [comparativoServicios]);
+
+  const agrupadoresNtFiltrados = useMemo(() => {
+    const q = busquedaCompSrvAgrupador.trim().toLowerCase();
+    if (!q) return agrupadoresNtOpciones;
+    return agrupadoresNtOpciones.filter((a) => a.toLowerCase().includes(q));
+  }, [agrupadoresNtOpciones, busquedaCompSrvAgrupador]);
+
+  useEffect(() => {
+    setPaginaCompServicios(1);
+  }, [
+    compSrvAnio,
+    compSrvMesFiltro,
+    compSrvCodEmpresa,
+    compSrvAgrupadorNt,
+    compSrvFiltroEstado,
+    compSrvBusqueda,
+    subVistaComparativoServicios,
+    ordenEjecutadoServicios,
+  ]);
+
+  const serviciosComparativoPreEstado = useMemo(() => {
+    const base = Array.isArray(comparativoServicios?.items) ? comparativoServicios.items : [];
+    return base.filter((item) => {
+      if (compSrvAgrupadorNt !== "ALL" && item.agrupador_nt !== compSrvAgrupadorNt) return false;
+      const q = compSrvBusqueda.trim().toLowerCase();
+      if (q) {
+        const blob = `${item.codigo_cups} ${item.descripcion_nt} ${item.servicio_tmpbi1}`.toLowerCase();
+        if (!blob.includes(q)) return false;
+      }
+      return true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [comparativoServicios, compSrvAgrupadorNt, compSrvBusqueda, compSrvMesFiltro]);
+
+  const conteosEstadoCompServ = useMemo(() => {
+    const counts = { ALL: 0, CRITICA: 0, PREVENTIVA: 0, OK: 0, SIN_CONSUMO: 0 };
+    serviciosComparativoPreEstado.forEach((item) => {
+      counts.ALL += 1;
+      const estadoFila = obtenerEstadoFilaCompServ(item);
+      if (counts[estadoFila] !== undefined) counts[estadoFila] += 1;
+    });
+    return counts;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviciosComparativoPreEstado, compSrvMesFiltro]);
+
+  const serviciosComparativoFiltrados = useMemo(() => {
+    let resultado = serviciosComparativoPreEstado.filter((item) => {
+      if (compSrvFiltroEstado === "ALL") return true;
+      return obtenerEstadoFilaCompServ(item) === compSrvFiltroEstado;
+    });
+
+    resultado = resultado.map((item) => ({
+      ...item,
+      ejecutado: calcCompSrvValoresItem(item).ejecutado,
+    }));
+
+    if (ordenEjecutadoServicios === "desc") {
+      resultado.sort((a, b) => Number(b.ejecutado || 0) - Number(a.ejecutado || 0));
+    } else if (ordenEjecutadoServicios === "asc") {
+      resultado.sort((a, b) => Number(a.ejecutado || 0) - Number(b.ejecutado || 0));
+    }
+
+    return resultado;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    serviciosComparativoPreEstado,
+    compSrvFiltroEstado,
+    compSrvMesFiltro,
+    ordenEjecutadoServicios,
+  ]);
+
+  const compServPaginacion = useMemo(() => {
+    const totalServiciosFiltrados = serviciosComparativoFiltrados.length;
+    const totalPaginasCompServicios = Math.max(
+      1,
+      Math.ceil(totalServiciosFiltrados / ITEMS_POR_PAGINA_SERVICIOS)
+    );
+    const paginaActualCompServicios = Math.min(paginaCompServicios, totalPaginasCompServicios);
+    const inicioSliceServicios =
+      (paginaActualCompServicios - 1) * ITEMS_POR_PAGINA_SERVICIOS;
+    const serviciosPaginados = serviciosComparativoFiltrados.slice(
+      inicioSliceServicios,
+      inicioSliceServicios + ITEMS_POR_PAGINA_SERVICIOS
+    );
+    return {
+      totalServiciosFiltrados,
+      totalPaginasCompServicios,
+      paginaActualCompServicios,
+      inicioSliceServicios,
+      finSliceServicios: Math.min(
+        inicioSliceServicios + ITEMS_POR_PAGINA_SERVICIOS,
+        totalServiciosFiltrados
+      ),
+      serviciosPaginados,
+    };
+  }, [serviciosComparativoFiltrados, paginaCompServicios]);
+
+  const datosGraficaCompServ = useMemo(() => {
+    return [...serviciosComparativoFiltrados]
+      .map((item) => {
+        const { pactado, ejecutado } = calcCompSrvValoresItem(item);
+        return { item, pactado, ejecutado };
+      })
+      .filter((row) => row.ejecutado > 0)
+      .sort((a, b) => (b.ejecutado || 0) - (a.ejecutado || 0))
+      .slice(0, 15)
+      .map(({ item, pactado, ejecutado }) => {
+        const etiqueta = `${item.codigo_cups} · ${item.descripcion_nt || ""}`;
+        return {
+          cups: etiqueta.length > 22 ? `${etiqueta.slice(0, 21)}…` : etiqueta,
+          nombreCompleto: etiqueta,
+          descripcionTmp: item.servicio_tmpbi1,
+          pactadoChart: pactado,
+          ejecutadoChart: ejecutado,
+        };
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviciosComparativoFiltrados, compSrvMesFiltro]);
+
   const alertasPgpAll = useMemo(
     () => (Array.isArray(comparativoPgp?.alertas) ? comparativoPgp.alertas : []),
     [comparativoPgp]
@@ -1541,6 +2656,1071 @@ export default function App() {
     drawerAlertasBusqueda,
     compMesFiltro,
   ]);
+
+  const renderVistaGestionUsuarios = () => {
+    const idUsuarioActual = Number(user?.id) || 0;
+
+    return (
+      <div className="space-y-4">
+        {toastUsuarioAdmin && (
+          <div
+            className={`px-4 py-3 rounded-xl text-sm font-semibold border ${
+              toastUsuarioAdmin.tipo === "ok"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-[#FFF0F5] border-[#F2C6D4] text-[#D81B60]"
+            }`}
+          >
+            {toastUsuarioAdmin.mensaje}
+          </div>
+        )}
+
+        <section className="bg-white border border-[#F2C6D4] rounded-xl p-5 shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-extrabold text-[#1B2A59]">Administración de Usuarios del Portal</h2>
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[#EEF2FF] text-[#1B2A59]">
+              {listaUsuariosIntranet.length} usuario(s) del portal
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed max-w-4xl">
+            <strong className="text-[#1B2A59]">Administrador (admin):</strong> acceso completo a todos los módulos
+            analíticos y a la gestión de usuarios.{" "}
+            <strong className="text-[#D81B60]">Lector (lector):</strong> acceso a Nota Técnica, Pacientes y Comparativos
+            PGP, sin administración de usuarios.
+          </p>
+          <p className="text-xs text-slate-500 max-w-4xl">
+            Se listan únicamente el administrador principal (<code className="text-[11px]">admin</code>) y los usuarios
+            creados para Nota Técnica PGP.
+          </p>
+          <div className="flex flex-wrap items-end gap-3 pt-1">
+            <div className="flex-1 min-w-[200px]">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar usuario</label>
+              <input
+                type="text"
+                value={busquedaUsuariosAdmin}
+                onChange={(e) => setBusquedaUsuariosAdmin(e.target.value)}
+                placeholder="Buscar por USUARIO o NOMBRES..."
+                className="w-full h-[40px] px-3 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Rol</label>
+              <select
+                value={filtroRolUsuariosAdmin}
+                onChange={(e) => setFiltroRolUsuariosAdmin(e.target.value)}
+                className="h-[40px] px-3 text-sm border border-slate-300 rounded-lg min-w-[10rem] cursor-pointer"
+              >
+                <option value="ALL">Todos</option>
+                <option value="admin">Administrador</option>
+                <option value="lector">Lector</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={abrirModalNuevoUsuario}
+              className="h-[40px] px-4 text-sm font-bold text-white bg-[#D81B60] rounded-lg hover:bg-[#B81450] cursor-pointer"
+            >
+              + Nuevo Usuario
+            </button>
+          </div>
+        </section>
+
+        <div className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white shadow-sm">
+          <table className="w-full text-xs border-collapse min-w-[960px]">
+            <thead className="bg-[#F8E5EC] text-[#1B2A59]">
+              <tr>
+                {["ID", "Usuario", "Nombre Completo", "Rol del Portal", "Estado", "Último Acceso", "Acciones"].map(
+                  (h) => (
+                    <th key={h} className="border border-[#F2C6D4] px-3 py-2.5 text-left font-bold">
+                      {h}
+                    </th>
+                  )
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {cargandoUsuariosIntranet && listaUsuariosIntranet.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="text-center py-10 text-slate-500">
+                    Cargando usuarios…
+                  </td>
+                </tr>
+              ) : usuariosAdminFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="text-center py-10 text-slate-400">
+                    No hay usuarios para los filtros seleccionados.
+                  </td>
+                </tr>
+              ) : (
+                usuariosAdminFiltrados.map((u) => {
+                  const esYo = Number(u.id) === idUsuarioActual;
+                  const esAdminRaiz =
+                    Number(u.id) === 0 || String(u.usuario || "").trim().toLowerCase() === "admin";
+                  const activo = String(u.estado).trim() === "1";
+                  const esAdminRow = (u.portal_rol || "lector").toLowerCase() === "admin";
+                  return (
+                    <tr key={u.id} className="hover:bg-[#FDF7F9]">
+                      <td className="border border-[#F2C6D4] px-3 py-2 font-mono">{u.id}</td>
+                      <td className="border border-[#F2C6D4] px-3 py-2">
+                        <p className="font-bold text-[#1B2A59]">{u.usuario}</p>
+                      </td>
+                      <td className="border border-[#F2C6D4] px-3 py-2">{u.nombres}</td>
+                      <td className="border border-[#F2C6D4] px-3 py-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            esAdminRow
+                              ? "bg-[#1B2A59] text-white"
+                              : "bg-[#FCE7EF] text-[#D81B60]"
+                          }`}
+                        >
+                          {esAdminRow ? "Administrador" : "Lector"}
+                        </span>
+                      </td>
+                      <td className="border border-[#F2C6D4] px-3 py-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            activo ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {activo ? "Activo" : "Inactivo"}
+                        </span>
+                      </td>
+                      <td className="border border-[#F2C6D4] px-3 py-2 text-slate-600 whitespace-nowrap">
+                        {u.fec_ultimolog || "Sin ingresos"}
+                      </td>
+                      <td className="border border-[#F2C6D4] px-3 py-2">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => abrirModalEditarUsuario(u)}
+                            className="px-2.5 py-1 rounded-lg border border-[#1B2A59] text-[#1B2A59] font-semibold hover:bg-slate-50 cursor-pointer"
+                          >
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={esYo || esAdminRaiz}
+                            title={
+                              esAdminRaiz
+                                ? "El administrador principal no se puede eliminar"
+                                : esYo
+                                  ? "No puede eliminar su propio usuario"
+                                  : "Eliminar usuario"
+                            }
+                            onClick={() => setConfirmEliminarUsuario(u)}
+                            className="px-2.5 py-1 rounded-lg border border-red-300 text-red-700 font-semibold disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            Eliminar
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {modalUsuarioAdminOpen && (
+          <div className="fixed inset-0 z-[60] bg-slate-900/50 flex items-center justify-center p-4">
+            <div
+              className="w-full max-w-lg bg-white rounded-2xl border border-[#F2C6D4] shadow-2xl max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="px-5 py-4 border-b border-[#F2C6D4] bg-[#1B2A59] text-white rounded-t-2xl">
+                <h3 className="text-base font-extrabold">
+                  {usuarioAdminEditando ? "Editar usuario" : "Nuevo usuario"}
+                </h3>
+              </header>
+              <form onSubmit={guardarUsuarioAdmin} className="p-5 space-y-3">
+                {errorUsuarioAdmin && (
+                  <p className="text-xs font-semibold text-[#D81B60] bg-[#FFF0F5] border border-[#F2C6D4] rounded-lg px-3 py-2">
+                    {errorUsuarioAdmin}
+                  </p>
+                )}
+                {!usuarioAdminEditando && (
+                  <div className="bg-[#EEF2FF]/70 border border-[#C7D2FE] rounded-xl p-3.5 mb-4 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#1B2A59]">
+                          Vincular usuario existente de Intranet (Opcional)
+                        </p>
+                        {panelVincularAbierto && !usuarioIntranetVinculado && (
+                          <p className="text-[11px] text-slate-600 leading-snug mt-1">
+                            Busca una persona registrada en{" "}
+                            <code className="text-[10px]">INTRANET_USUARIOS</code> para darle acceso con su mismo
+                            usuario y contraseña.
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPanelVincularAbierto((p) => {
+                            if (p) setDropdownIntranetOpen(false);
+                            return !p;
+                          });
+                        }}
+                        className={
+                          panelVincularAbierto
+                            ? "shrink-0 text-xs font-semibold text-[#1B2A59] hover:text-[#D81B60] bg-white border border-[#C7D2FE] px-2.5 py-1 rounded-lg cursor-pointer"
+                            : "shrink-0 text-xs font-semibold text-white bg-[#1B2A59] hover:bg-[#D81B60] px-2.5 py-1 rounded-lg cursor-pointer transition"
+                        }
+                      >
+                        {panelVincularAbierto ? "Ocultar ▲" : "Mostrar buscador ▼"}
+                      </button>
+                    </div>
+
+                    {usuarioIntranetVinculado && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200">
+                        <span className="text-xs font-semibold text-[#1B2A59]">
+                          Vinculado a Intranet:{" "}
+                          <span className="font-mono">{usuarioIntranetVinculado.usuario}</span> (ID #
+                          {usuarioIntranetVinculado.id})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={desvincularUsuarioIntranet}
+                          className="text-xs font-bold text-[#D81B60] hover:underline cursor-pointer"
+                        >
+                          ✕ Desvincular
+                        </button>
+                      </div>
+                    )}
+
+                    {panelVincularAbierto && !usuarioIntranetVinculado && (
+                      <div ref={intranetSearchContainerRef} className="space-y-2">
+                        <div className="relative">
+                          <input
+                            type="text"
+                            value={busquedaIntranet}
+                            onChange={(e) => {
+                              setBusquedaIntranet(e.target.value);
+                              setDropdownIntranetOpen(true);
+                            }}
+                            onFocus={() => {
+                              cargarIntranetDisponibles(busquedaIntranet, { abrirLista: true });
+                              setDropdownIntranetOpen(true);
+                            }}
+                            placeholder="Buscar por USUARIO o NOMBRES en intranet..."
+                            className="w-full pr-28 px-3 py-2 text-sm border border-[#C7D2FE] rounded-lg focus:border-[#1B2A59] outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={alternarListaIntranet}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1 text-[11px] font-semibold rounded-md bg-[#EEF2FF] text-[#1B2A59] hover:bg-[#FCE7EF] hover:text-[#D81B60] transition cursor-pointer"
+                          >
+                            {dropdownIntranetOpen ? "Ocultar lista ▲" : "Ver usuarios ▼"}
+                          </button>
+                        </div>
+                        {cargandoIntranet && (
+                          <p className="text-[11px] text-slate-500">Buscando en intranet…</p>
+                        )}
+                        {dropdownIntranetOpen && (
+                          <div className="relative z-50 bg-white border border-[#C7D2FE] rounded-xl shadow-lg overflow-hidden">
+                            <div className="sticky top-0 bg-slate-50 border-b border-slate-200 px-3 py-1.5 flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-slate-600">
+                                Usuarios disponibles en Intranet ({resultadosIntranet.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setDropdownIntranetOpen(false)}
+                                className="text-[11px] font-bold text-[#D81B60] hover:underline cursor-pointer"
+                              >
+                                Cerrar ✕
+                              </button>
+                            </div>
+                            <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                              {resultadosIntranet.length === 0 ? (
+                                <p className="text-[11px] text-slate-500 px-3 py-4 text-center">
+                                  {cargandoIntranet
+                                    ? "Cargando…"
+                                    : busquedaIntranet.trim()
+                                      ? "Sin coincidencias disponibles para el portal."
+                                      : "No hay usuarios disponibles para vincular."}
+                                </p>
+                              ) : (
+                                resultadosIntranet.map((item) => {
+                                  const activo = String(item.estado).trim() === "1";
+                                  return (
+                                    <button
+                                      key={item.id}
+                                      type="button"
+                                      onClick={() => seleccionarUsuarioIntranet(item)}
+                                      className="w-full px-3 py-2.5 text-left hover:bg-[#EEF2FF]/60 cursor-pointer"
+                                    >
+                                      <div className="flex items-start justify-between gap-2">
+                                        <span className="min-w-0">
+                                          <p className="text-xs font-semibold text-slate-800 truncate">
+                                            {item.nombres}
+                                          </p>
+                                          <span className="inline-block mt-0.5 font-mono text-[10px] font-bold text-[#1B2A59] bg-[#EEF2FF] px-1.5 py-0.5 rounded">
+                                            {item.usuario}
+                                          </span>
+                                        </span>
+                                        <div className="text-right shrink-0">
+                                          <span className="text-[10px] text-slate-400 block">ID {item.id}</span>
+                                          <span
+                                            className={`text-[10px] font-bold ${
+                                              activo ? "text-emerald-600" : "text-slate-500"
+                                            }`}
+                                          >
+                                            {activo ? "Activo" : "Inactivo"}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Nombre Completo (NOMBRES) *
+                  </label>
+                  <input
+                    maxLength={50}
+                    required
+                    value={formUsuarioAdmin.nombres}
+                    onChange={(e) => setFormUsuarioAdmin((p) => ({ ...p, nombres: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Usuario de Acceso (USUARIO) *
+                  </label>
+                  <input
+                    maxLength={50}
+                    required
+                    readOnly={Boolean(!usuarioAdminEditando && usuarioIntranetVinculado)}
+                    value={formUsuarioAdmin.usuario}
+                    onChange={(e) => setFormUsuarioAdmin((p) => ({ ...p, usuario: e.target.value }))}
+                    className={`w-full px-3 py-2 text-sm border border-slate-300 rounded-lg ${
+                      !usuarioAdminEditando && usuarioIntranetVinculado ? "bg-slate-100 text-slate-700" : ""
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Contraseña (CONTRASENA){" "}
+                    {usuarioAdminEditando || usuarioIntranetVinculado ? "" : "*"}
+                  </label>
+                  <input
+                    type="password"
+                    required={!usuarioAdminEditando && !usuarioIntranetVinculado}
+                    value={formUsuarioAdmin.contrasena}
+                    onChange={(e) => setFormUsuarioAdmin((p) => ({ ...p, contrasena: e.target.value }))}
+                    placeholder={
+                      usuarioAdminEditando
+                        ? "Dejar vacío para mantener la actual"
+                        : usuarioIntranetVinculado
+                          ? "Opcional: dejar vacío para usar su misma contraseña de Intranet"
+                          : "Contraseña de acceso"
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  />
+                  {!usuarioAdminEditando && usuarioIntranetVinculado && (
+                    <p className="text-[11px] text-[#1B2A59] mt-1.5 leading-snug">
+                      Si dejas este campo vacío, ingresará con la misma clave que ya utiliza en la intranet.
+                    </p>
+                  )}
+                </div>
+                <fieldset className="border border-[#F2C6D4] rounded-xl p-3 space-y-2">
+                  <legend className="text-xs font-bold text-[#1B2A59] px-1">Rol en el Portal (PORTAL_ROL)</legend>
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="portal_rol"
+                      checked={formUsuarioAdmin.portal_rol === "admin"}
+                      onChange={() => setFormUsuarioAdmin((p) => ({ ...p, portal_rol: "admin" }))}
+                    />
+                    <span className="text-xs">
+                      <strong className="text-[#1B2A59]">Administrador (admin)</strong>
+                      <span className="block text-slate-500">Analítica completa + gestión de usuarios.</span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="portal_rol"
+                      checked={formUsuarioAdmin.portal_rol === "lector"}
+                      onChange={() => setFormUsuarioAdmin((p) => ({ ...p, portal_rol: "lector" }))}
+                    />
+                    <span className="text-xs">
+                      <strong className="text-[#D81B60]">Lector (lector)</strong>
+                      <span className="block text-slate-500">Módulos analíticos sin administración.</span>
+                    </span>
+                  </label>
+                </fieldset>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
+                  <select
+                    value={formUsuarioAdmin.estado}
+                    onChange={(e) => setFormUsuarioAdmin((p) => ({ ...p, estado: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  >
+                    <option value="1">Activo (1)</option>
+                    <option value="0">Inactivo (0)</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModalUsuarioAdminOpen(false);
+                      resetVinculoIntranetModal();
+                    }}
+                    className="px-4 py-2 text-sm border border-slate-300 rounded-lg cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={cargandoUsuariosIntranet}
+                    className="px-4 py-2 text-sm font-bold text-white bg-[#D81B60] rounded-lg disabled:opacity-60 cursor-pointer"
+                  >
+                    {cargandoUsuariosIntranet
+                      ? "Guardando…"
+                      : usuarioAdminEditando
+                        ? "Guardar"
+                        : usuarioIntranetVinculado
+                          ? "Habilitar Acceso al Portal"
+                          : "Guardar"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {confirmEliminarUsuario && (
+          <div className="fixed inset-0 z-[70] bg-slate-900/50 flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-white rounded-2xl border border-[#F2C6D4] shadow-2xl p-5 space-y-4">
+              <h3 className="text-base font-extrabold text-[#1B2A59]">Confirmar eliminación</h3>
+              <p className="text-sm text-slate-600">
+                ¿Eliminar al usuario <strong>{confirmEliminarUsuario.usuario}</strong> (
+                {confirmEliminarUsuario.nombres})? Esta acción no se puede deshacer.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmEliminarUsuario(null)}
+                  className="px-4 py-2 text-sm border border-slate-300 rounded-lg cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={ejecutarEliminarUsuario}
+                  className="px-4 py-2 text-sm font-bold text-white bg-red-600 rounded-lg cursor-pointer"
+                >
+                  Eliminar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderVistaComparativoServicios = () => {
+    if (comparativoServicios?.configurado === false) {
+      return (
+        <div className="bg-white border border-[#F2C6D4] rounded-xl p-8 text-center text-sm text-slate-600">
+          Comparativo por servicios disponible cuando el contrato tenga consulta tmpbi1 configurada (p. ej. Sanitas).
+        </div>
+      );
+    }
+
+    const mesLabelSrv =
+      compSrvMesFiltro === "ALL"
+        ? "Año completo"
+        : COMP_MESES_OPTS.find((m) => m.value === compSrvMesFiltro)?.label || compSrvMesFiltro;
+    const estadoCompSrvSeleccionado = COMP_SERV_ESTADO_OPTS.find((o) => o.value === compSrvFiltroEstado);
+    const textoEmpresaSeleccionada =
+      OPCIONES_EMPRESA_PGP.find((o) => o.value === compSrvCodEmpresa)?.label || "Todas (10243 + 10244)";
+    const {
+      totalServiciosFiltrados,
+      totalPaginasCompServicios,
+      paginaActualCompServicios,
+      inicioSliceServicios,
+      finSliceServicios,
+      serviciosPaginados,
+    } = compServPaginacion;
+
+    const barraPaginacionCompServ = (
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 border-t border-[#F2C6D4] bg-[#FDF7F9] text-xs text-slate-600">
+        <p>
+          Mostrando {totalServiciosFiltrados === 0 ? 0 : inicioSliceServicios + 1} –{" "}
+          {finSliceServicios} de {totalServiciosFiltrados} servicios contratados (NT)
+        </p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={paginaActualCompServicios <= 1}
+            onClick={() => setPaginaCompServicios((p) => Math.max(1, p - 1))}
+            className="px-3 py-1.5 rounded-lg border border-[#1B2A59] text-[#1B2A59] font-semibold disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          >
+            ← Anterior
+          </button>
+          <span className="font-semibold text-[#1B2A59] px-1">
+            Página {paginaActualCompServicios} de {totalPaginasCompServicios}
+          </span>
+          <button
+            type="button"
+            disabled={paginaActualCompServicios >= totalPaginasCompServicios}
+            onClick={() =>
+              setPaginaCompServicios((p) => Math.min(totalPaginasCompServicios, p + 1))
+            }
+            className="px-3 py-1.5 rounded-lg border border-[#D81B60] bg-[#D81B60] text-white font-semibold disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          >
+            Siguiente →
+          </button>
+        </div>
+      </div>
+    );
+
+    return (
+      <>
+        <div className="space-y-4">
+          <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
+                <input
+                  type="number"
+                  min={2020}
+                  max={2035}
+                  value={compSrvAnio}
+                  onChange={(e) => {
+                    compSrvMesAutoRef.current = false;
+                    setCompSrvAnio(Number(e.target.value) || compSrvAnio);
+                  }}
+                  className="w-28 h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
+                />
+              </div>
+              <div ref={dropdownCompSrvMesRef} className="relative">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDropdownCompSrvMesOpen((p) => !p);
+                    setDropdownCompSrvEmpresaOpen(false);
+                    setDropdownCompSrvEstadoOpen(false);
+                    setDropdownCompSrvAgrupadorOpen(false);
+                  }}
+                  className={`w-48 h-[40px] box-border px-3 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer whitespace-nowrap ${
+                    dropdownCompSrvMesOpen ? "border-[#D81B60] ring-2 ring-[#D81B60]/15" : "border-slate-300"
+                  }`}
+                >
+                  <span className="truncate font-medium text-slate-800">
+                    {COMP_MESES_OPTS.find((m) => m.value === compSrvMesFiltro)?.label || "Mes"}
+                  </span>
+                  <span className="text-slate-400">▾</span>
+                </button>
+                {dropdownCompSrvMesOpen && (
+                  <div className="absolute left-0 mt-1.5 w-64 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                    <div className="p-2 border-b border-slate-100">
+                      <input
+                        type="text"
+                        value={busquedaCompSrvMes}
+                        onChange={(e) => setBusquedaCompSrvMes(e.target.value)}
+                        placeholder="Buscar mes..."
+                        className="w-full px-2.5 py-1.5 text-xs border border-[#D81B60] rounded-lg"
+                      />
+                    </div>
+                    <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+                      {opcionesCompSrvMesFiltradas.map((opcion) => (
+                        <button
+                          key={opcion.value}
+                          type="button"
+                          onClick={() => {
+                            setCompSrvMesFiltro(opcion.value);
+                            setDropdownCompSrvMesOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs flex justify-between ${
+                            compSrvMesFiltro === opcion.value
+                              ? "bg-[#FCE7EF] text-[#D81B60] font-bold"
+                              : "hover:bg-slate-50"
+                          }`}
+                        >
+                          {opcion.label}
+                          {compSrvMesFiltro === opcion.value && <span>✓</span>}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div ref={dropdownCompSrvEmpresaRef} className="relative">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
+                <button
+                  type="button"
+                  onClick={() => setDropdownCompSrvEmpresaOpen((p) => !p)}
+                  className="w-64 h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg text-left cursor-pointer whitespace-nowrap flex items-center gap-2"
+                >
+                  <span className="truncate block text-left flex-1 min-w-0" title={textoEmpresaSeleccionada}>
+                    {textoEmpresaSeleccionada}
+                  </span>
+                  <span className="text-slate-400 shrink-0 text-xs">▾</span>
+                </button>
+                {dropdownCompSrvEmpresaOpen && (
+                  <div className="absolute z-40 mt-1 w-80 bg-white border border-[#F2C6D4] rounded-xl shadow-xl">
+                    {OPCIONES_EMPRESA_PGP.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => {
+                          compSrvMesAutoRef.current = false;
+                          setCompSrvCodEmpresa(opt.value);
+                          setDropdownCompSrvEmpresaOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs ${
+                          compSrvCodEmpresa === opt.value ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : ""
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div ref={dropdownCompSrvAgrupadorRef} className="relative">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador NT</label>
+                <button
+                  type="button"
+                  onClick={() => setDropdownCompSrvAgrupadorOpen((p) => !p)}
+                  className="w-56 h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg text-left truncate cursor-pointer whitespace-nowrap"
+                >
+                  {compSrvAgrupadorNt === "ALL" ? "Todos los agrupadores" : compSrvAgrupadorNt}
+                </button>
+                {dropdownCompSrvAgrupadorOpen && (
+                  <div className="absolute z-40 mt-1 w-72 bg-white border border-[#F2C6D4] rounded-xl shadow-xl max-h-64 overflow-y-auto">
+                    <input
+                      className="w-full px-2 py-1 text-xs border-b"
+                      value={busquedaCompSrvAgrupador}
+                      onChange={(e) => setBusquedaCompSrvAgrupador(e.target.value)}
+                      placeholder="Buscar agrupador..."
+                    />
+                    <button
+                      type="button"
+                      className="w-full px-3 py-2 text-left text-xs font-bold"
+                      onClick={() => {
+                        setCompSrvAgrupadorNt("ALL");
+                        setDropdownCompSrvAgrupadorOpen(false);
+                      }}
+                    >
+                      Todos
+                    </button>
+                    {agrupadoresNtFiltrados.map((agr) => (
+                      <button
+                        key={agr}
+                        type="button"
+                        onClick={() => {
+                          setCompSrvAgrupadorNt(agr);
+                          setDropdownCompSrvAgrupadorOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs ${
+                          compSrvAgrupadorNt === agr ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : ""
+                        }`}
+                      >
+                        {agr}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div ref={dropdownCompSrvEstadoRef} className="relative">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDropdownCompSrvEstadoOpen((p) => !p);
+                      setDropdownCompSrvMesOpen(false);
+                      setDropdownCompSrvEmpresaOpen(false);
+                      setDropdownCompSrvAgrupadorOpen(false);
+                    }}
+                    className={`min-w-[14rem] h-[40px] box-border px-3 text-sm border rounded-lg text-left cursor-pointer flex items-center gap-2 whitespace-nowrap ${
+                      dropdownCompSrvEstadoOpen || compSrvFiltroEstado !== "ALL"
+                        ? "border-[#D81B60] ring-2 ring-[#D81B60]/15 bg-white"
+                        : "border-slate-300"
+                    }`}
+                  >
+                    {compSrvFiltroEstado !== "ALL" && estadoCompSrvSeleccionado && (
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${estadoCompSrvSeleccionado.dotClass}`}
+                      />
+                    )}
+                    <span className="truncate font-medium text-slate-800 text-xs">
+                      {estadoCompSrvSeleccionado?.label || "Estado"}
+                    </span>
+                  </button>
+                  {compSrvFiltroEstado !== "ALL" && (
+                    <button
+                      type="button"
+                      onClick={() => setCompSrvFiltroEstado("ALL")}
+                      title="Quitar filtro de estado"
+                      className="text-slate-400 hover:text-[#D81B60] text-xs font-bold px-1 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+                {dropdownCompSrvEstadoOpen && (
+                  <div className="absolute z-40 mt-1 w-80 bg-white border border-[#F2C6D4] rounded-xl shadow-xl overflow-hidden">
+                    {COMP_SERV_ESTADO_OPTS.map((opt) => {
+                      const count = conteosEstadoCompServ[opt.value] ?? 0;
+                      const activo = compSrvFiltroEstado === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            setCompSrvFiltroEstado(opt.value);
+                            setDropdownCompSrvEstadoOpen(false);
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 transition cursor-pointer ${
+                            activo ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${opt.dotClass}`} />
+                            <span className="leading-snug">{opt.label}</span>
+                          </span>
+                          <span className="shrink-0 text-[11px] font-semibold bg-slate-100 px-2 py-0.5 rounded-full">
+                            {count.toLocaleString("es-CO")}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <div className="flex-1 min-w-[200px]">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar CUPS / Servicio</label>
+                <input
+                  type="text"
+                  value={compSrvBusqueda}
+                  onChange={(e) => setCompSrvBusqueda(e.target.value)}
+                  placeholder="Código CUPS, descripción NT o servicio tmpbi1..."
+                  className="w-full h-[40px] box-border px-3 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    compSrvMesAutoRef.current = false;
+                    limpiarCachePgpCliente();
+                    cargarComparativoServicios(undefined, undefined, undefined, false, true);
+                  }}
+                  disabled={cargandoComparativoServicios}
+                  className="h-[40px] px-4 text-sm font-semibold text-white bg-[#D81B60] rounded-lg disabled:opacity-60 cursor-pointer"
+                >
+                  {cargandoComparativoServicios ? "Actualizando..." : "Actualizar"}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold text-[#1B2A59]">
+                Top 15 Servicios Específicos: Pactado NT vs. Ejecutado Real ({mesLabelSrv})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMostrarGraficaCompServ((v) => !v)}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg"
+              >
+                {mostrarGraficaCompServ ? "Ocultar gráfica" : "Mostrar gráfica"}
+              </button>
+            </div>
+            {mostrarGraficaCompServ &&
+              (datosGraficaCompServ.length === 0 ? (
+                <p className="text-sm text-slate-400 text-center py-10">Sin datos para graficar.</p>
+              ) : (
+                <div className="w-full overflow-x-auto pb-2">
+                  <div style={{ width: Math.max(960, datosGraficaCompServ.length * 110), height: 360 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={datosGraficaCompServ} margin={{ top: 16, right: 12, left: 8, bottom: 72 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#FCE7EF" />
+                        <XAxis dataKey="cups" angle={-28} textAnchor="end" height={72} interval={0} tick={{ fontSize: 9 }} />
+                        <YAxis tickFormatter={(v) => `$ ${Math.round(v).toLocaleString("es-CO")}`} width={115} />
+                        <Tooltip
+                          content={({ active, payload }) => {
+                            if (!active || !payload?.length) return null;
+                            const d = payload[0].payload;
+                            return (
+                              <div className="bg-white border border-[#F2C6D4] rounded-xl p-3 text-xs shadow-xl min-w-[240px]">
+                                <p className="font-bold text-[#1B2A59] mb-1">{d.nombreCompleto}</p>
+                                <p className="text-slate-500 mb-2">{d.descripcionTmp}</p>
+                                <p>
+                                  Pactado NT:{" "}
+                                  <strong className="text-[#1B2A59]">
+                                    $ {Math.round(d.pactadoChart || 0).toLocaleString("es-CO")}
+                                  </strong>
+                                </p>
+                                <p>
+                                  Ejecutado:{" "}
+                                  <strong className="text-[#D81B60]">
+                                    $ {Math.round(d.ejecutadoChart || 0).toLocaleString("es-CO")}
+                                  </strong>
+                                </p>
+                              </div>
+                            );
+                          }}
+                        />
+                        <Bar dataKey="pactadoChart" name="Pactado NT" fill="#1B2A59" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                        <Bar dataKey="ejecutadoChart" name="Ejecutado Real" fill="#D81B60" radius={[4, 4, 0, 0]} maxBarSize={32} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              ))}
+          </section>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSubVistaComparativoServicios("DETALLE")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                subVistaComparativoServicios === "DETALLE" ? "bg-[#D81B60] text-white" : "bg-[#FCE7EF] text-[#1B2A59]"
+              }`}
+            >
+              1. Comparativo Detallado por Servicio (CUPS)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubVistaComparativoServicios("MATRIZ")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
+                subVistaComparativoServicios === "MATRIZ" ? "bg-[#D81B60] text-white" : "bg-[#FCE7EF] text-[#1B2A59]"
+              }`}
+            >
+              2. Matriz Anual por Servicio (Ene - Dic)
+            </button>
+          </div>
+
+          {subVistaComparativoServicios === "DETALLE" ? (
+            <div>
+              {ordenEjecutadoServicios !== "default" && (
+                <div className="mb-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#FFF0F5] border border-[#F2C6D4] text-[#D81B60]">
+                  <span>
+                    Ordenado por Ejecutado ($):{" "}
+                    {ordenEjecutadoServicios === "desc" ? "Mayor a menor" : "Menor a mayor"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrdenEjecutadoServicios("default");
+                      setPaginaCompServicios(1);
+                    }}
+                    className="text-[#D81B60] hover:text-[#B81450] font-bold cursor-pointer"
+                    title="Restablecer orden original"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            <div className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white">
+              <table className="w-full text-xs border-collapse min-w-[1300px]">
+                <thead className="bg-[#F8E5EC] text-[#1B2A59]">
+                  <tr>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">CUPS (NT)</th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">
+                      Servicio Nota Técnica / tmpbi1
+                    </th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">Agrupador</th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">Techo Mensual ($)</th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={alternarOrdenEjecutadoServicios}
+                        className={`w-full text-right font-semibold cursor-pointer hover:text-[#D81B60] ${
+                          ordenEjecutadoServicios !== "default" ? "text-[#D81B60]" : ""
+                        }`}
+                      >
+                        Ejecutado ($){" "}
+                        {ordenEjecutadoServicios === "desc"
+                          ? "↓"
+                          : ordenEjecutadoServicios === "asc"
+                            ? "↑"
+                            : "⇅"}
+                      </button>
+                    </th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">Diferencia ($)</th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">% Ejecución</th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">Estado</th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left">Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cargandoComparativoServicios ? (
+                    <tr>
+                      <td colSpan={9} className="text-center py-8 text-slate-500">
+                        Cargando comparativo por servicios…
+                      </td>
+                    </tr>
+                  ) : serviciosComparativoFiltrados.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="text-center py-8 text-slate-400">
+                        Sin CUPS para los filtros seleccionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    serviciosPaginados.map((item) => {
+                      const { pactado, ejecutado, celda } = calcCompSrvValoresItem(item);
+                      const diff = ejecutado - pactado;
+                      const pct = pactado > 0 ? (ejecutado / pactado) * 100 : ejecutado > 0 ? 100 : 0;
+                      const estado =
+                        celda?.estado ||
+                        (ejecutado <= 0 ? "SIN_CONSUMO" : pct > 100 ? "CRITICA" : pct >= 85 ? "PREVENTIVA" : "OK");
+                      return (
+                        <tr key={item.codigo_cups} className="hover:bg-[#FDF7F9]">
+                          <td className="border border-[#F2C6D4] px-2 py-1.5">
+                            <span className="font-mono text-[11px] font-bold text-[#1B2A59] bg-[#EEF2FF] px-1.5 py-0.5 rounded">
+                              {item.codigo_cups}
+                            </span>
+                          </td>
+                          <td className="border border-[#F2C6D4] px-2 py-1.5">
+                            <p className="font-semibold text-slate-800">{item.descripcion_nt}</p>
+                            <p className="text-[10px] text-slate-500 mt-0.5">{item.servicio_tmpbi1}</p>
+                          </td>
+                          <td className="border border-[#F2C6D4] px-2 py-1.5">{item.agrupador_nt}</td>
+                          <td className="border border-[#F2C6D4] px-2 py-1.5 text-right font-mono whitespace-nowrap">
+                            {formatCOP(pactado)}
+                          </td>
+                          <td className="border border-[#F2C6D4] px-2 py-1.5 text-right font-mono text-[#D81B60] whitespace-nowrap">
+                            {formatCOP(ejecutado)}
+                          </td>
+                          <td
+                            className={`border border-[#F2C6D4] px-2 py-1.5 text-right font-mono font-semibold whitespace-nowrap ${
+                              diff > 0 ? "text-[#D81B60]" : diff < 0 ? "text-emerald-600" : "text-slate-600"
+                            }`}
+                          >
+                            $ {Math.round(Math.abs(diff)).toLocaleString("es-CO")}
+                          </td>
+                          <td className="border border-[#F2C6D4] px-2 py-1.5">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full ${pct > 100 ? "bg-rose-500" : pct >= 85 ? "bg-amber-400" : "bg-emerald-500"}`}
+                                  style={{ width: `${Math.min(pct, 100)}%` }}
+                                />
+                              </div>
+                              <span className="font-mono w-12 text-right">{pct.toFixed(0)}%</span>
+                            </div>
+                          </td>
+                          <td className="border border-[#F2C6D4] px-2 py-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                estado === "CRITICA"
+                                  ? "bg-rose-100 text-rose-800"
+                                  : estado === "PREVENTIVA"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : estado === "SIN_CONSUMO"
+                                      ? "bg-slate-100 text-slate-600"
+                                      : "bg-emerald-50 text-emerald-800"
+                              }`}
+                            >
+                              {estado === "SIN_CONSUMO" ? "SIN CONSUMO" : estado}
+                            </span>
+                          </td>
+                          <td className="border border-[#F2C6D4] px-2 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => auditarCupsDesdeComparativoServicios(item)}
+                              className="text-[#D81B60] font-bold hover:underline"
+                            >
+                              Auditar ↗
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+              {barraPaginacionCompServ}
+            </div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white">
+              <table className="w-full text-[10px] border-collapse min-w-[1500px]">
+                <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0">
+                  <tr>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left sticky left-0 bg-[#F8E5EC] z-10">
+                      CUPS
+                    </th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-left sticky left-24 bg-[#F8E5EC] z-10">
+                      Servicio
+                    </th>
+                    <th className="border border-[#F2C6D4] px-2 py-2 text-right">Techo mensual NT</th>
+                    {MESES_GRAFICA.map((m) => (
+                      <th key={m.key} className="border border-[#F2C6D4] px-1 py-2 text-center">
+                        {m.corto}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {serviciosPaginados.map((item) => (
+                    <tr key={`mat-${item.codigo_cups}`}>
+                      <td className="border border-[#F2C6D4] px-2 py-1 font-mono font-bold sticky left-0 bg-white z-[1]">
+                        {item.codigo_cups}
+                      </td>
+                      <td className="border border-[#F2C6D4] px-2 py-1 sticky left-24 bg-white z-[1] max-w-[220px] truncate">
+                        {item.descripcion_nt}
+                      </td>
+                      <td className="border border-[#F2C6D4] px-2 py-1 text-right font-mono whitespace-nowrap">
+                        {formatCOP(item.techo_mensual_nt)}
+                      </td>
+                      {Array.from({ length: 12 }, (_, i) => {
+                        const mk = String(i + 1).padStart(2, "0");
+                        const cell = item.meses?.[mk];
+                        const real = cell?.ejecutado || 0;
+                        const pct = cell?.porcentaje ?? 0;
+                        const estado = cell?.estado;
+                        if (real <= 0) {
+                          return (
+                            <td key={mk} className="border border-slate-200 px-1 py-1 text-center text-slate-300">
+                              —
+                            </td>
+                          );
+                        }
+                        let cls = "bg-emerald-50/60 text-slate-700";
+                        if (estado === "CRITICA") cls = "bg-rose-100 text-rose-800 font-bold";
+                        else if (estado === "PREVENTIVA") cls = "bg-amber-50 text-amber-800";
+                        return (
+                          <td
+                            key={mk}
+                            className={`border border-slate-200 px-1 py-1 text-right font-mono ${cls}`}
+                            title={`${pct.toFixed(1)}% del techo`}
+                          >
+                            {Math.round(real).toLocaleString("es-CO")}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {barraPaginacionCompServ}
+            </div>
+          )}
+        </div>
+      </>
+    );
+  };
 
   const renderVistaComparativoPgp = () => {
     if (comparativoPgp?.configurado === false) {
@@ -1852,7 +4032,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => cargarComparativoPgp()}
+                onClick={() => {
+                  limpiarCachePgpCliente();
+                  cargarComparativoPgp(undefined, undefined, undefined, true);
+                }}
                 disabled={cargandoComparativo}
                 className="px-4 py-2 text-sm font-semibold text-white bg-[#D81B60] hover:bg-[#B81450] rounded-lg disabled:opacity-60 cursor-pointer"
               >
@@ -2352,6 +4535,13 @@ export default function App() {
   };
 
   const renderVistaPacientesPgp = () => {
+    if (!nota) {
+      return (
+        <div className="bg-white border border-[#F2C6D4] rounded-xl p-8 text-center text-sm text-slate-500">
+          Seleccione una Nota Técnica para consultar datos PGP.
+        </div>
+      );
+    }
     if (!pgpConfigurado) {
       return (
         <div className="bg-white border border-[#F2C6D4] rounded-xl p-8 text-center shadow-sm space-y-3">
@@ -2608,6 +4798,100 @@ export default function App() {
                     : "border-slate-300 focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15"
                 }`}
               />
+            </div>
+
+            <div ref={dropdownServicioRef} data-tour="filtro-servicio-pgp" className="relative min-w-[230px] flex-1 max-w-md">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Servicio (tmpbi1)</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={pgpServicio}
+                  onFocus={() => {
+                    if (pgpServicio.trim().length >= 2) setDropdownServicioOpen(true);
+                  }}
+                  onChange={(e) => {
+                    setPgpServicio(e.target.value);
+                    if (e.target.value.trim().length >= 2) {
+                      setDropdownServicioOpen(true);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      setDropdownServicioOpen(false);
+                      aplicarFiltrosPgp();
+                    }
+                  }}
+                  placeholder="Ej: MOHS, BIOPSIA, QUIMIO..."
+                  className={`w-full px-3 pr-8 py-2 text-sm bg-white border rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none transition ${
+                    dropdownServicioOpen || pgpServicio.trim()
+                      ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
+                      : "border-slate-300 hover:border-slate-400"
+                  }`}
+                />
+                {pgpServicio && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPgpServicio("");
+                      setSugerenciasServicio([]);
+                      setDropdownServicioOpen(false);
+                    }}
+                    title="Limpiar servicio"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#D81B60] text-xs font-bold cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              {dropdownServicioOpen && pgpServicio.trim().length >= 2 && (
+                <div className="absolute left-0 mt-1.5 w-96 max-w-[90vw] bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => cargarDatosPgpConServicio(pgpServicio.trim())}
+                    className="w-full px-3.5 py-2.5 text-left text-xs bg-[#FFF5F8] hover:bg-[#FCE7EF] text-[#D81B60] font-bold border-b border-[#F2C6D4] flex items-center justify-between gap-2 transition cursor-pointer"
+                  >
+                    <span>
+                      Filtrar todos los relacionados con «{pgpServicio.trim().toUpperCase()}»
+                    </span>
+                    <span className="shrink-0">↵</span>
+                  </button>
+
+                  <div className="max-h-64 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
+                    {loadingSugerenciasServicio ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
+                        Buscando servicios relacionados en tmpbi1...
+                      </div>
+                    ) : sugerenciasServicio.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
+                        No se encontraron servicios con «{pgpServicio.trim()}»
+                      </div>
+                    ) : (
+                      sugerenciasServicio.map((sug, idx) => (
+                        <button
+                          key={`${sug.servicio}-${idx}`}
+                          type="button"
+                          onClick={() => cargarDatosPgpConServicio(sug.servicio)}
+                          className="w-full px-3.5 py-2.5 text-left hover:bg-[#FCE7EF]/60 transition cursor-pointer flex items-start justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-800 leading-snug">{sug.servicio}</p>
+                            {sug.codserv && (
+                              <span className="inline-block mt-0.5 text-[11px] font-mono text-[#1B2A59] bg-[#EEF2FF] px-1.5 py-0.5 rounded">
+                                codserv: {sug.codserv}
+                              </span>
+                            )}
+                          </div>
+                          <span className="shrink-0 text-[11px] font-semibold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">
+                            {Number(sug.registros || 0).toLocaleString("es-CO")} reg.
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div data-tour="filtros-excluyentes-pgp" className="flex flex-wrap items-end gap-3">
@@ -2975,12 +5259,30 @@ export default function App() {
                     <div>
                       <h4 className="text-sm font-bold text-[#1B2A59]">Valor Total PGP ($) · Mes a Mes</h4>
                       <p className="text-xs text-slate-500">
-                        Comportamiento mensual facturado en millones de pesos
+                        Comportamiento mensual facturado (cifras exactas sin aproximación)
                       </p>
                     </div>
-                    <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4]">
-                      {pgpFiltrosAplicados.fechaInicio} a {pgpFiltrosAplicados.fechaFin}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4]">
+                        {pgpFiltrosAplicados.fechaInicio} a {pgpFiltrosAplicados.fechaFin}
+                      </span>
+                      {techoMensualGraficaPgp > 0 && (
+                        <div className="flex flex-wrap items-center gap-2.5 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-white border border-slate-200 text-slate-600">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full bg-[#D81B60]" />
+                            Ejecutado Real
+                          </span>
+                          <span className="text-slate-300">|</span>
+                          <span className="inline-flex items-center gap-1.5 text-[#1B2A59]">
+                            <span className="w-4 h-0 border-t-2 border-dashed border-[#1B2A59]" />
+                            Techo Nota Técnica:{" "}
+                            <strong>
+                              $ {Math.round(techoMensualGraficaPgp).toLocaleString("es-CO")}
+                            </strong>
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
                   {datosGraficasMensualesPgp.every((d) => d.valorTotal === 0) ? (
                     <p className="text-xs text-slate-500 text-center py-16">
@@ -3012,7 +5314,30 @@ export default function App() {
                               val === 0 ? "$0" : `$${Math.round(val / 1_000_000).toLocaleString("es-CO")}M`
                             }
                           />
-                          <Tooltip content={<CustomTooltipValorPgp />} />
+                          <Tooltip
+                            content={(tooltipProps) => (
+                              <CustomTooltipValorPgp
+                                {...tooltipProps}
+                                techoMensual={techoMensualGraficaPgp}
+                              />
+                            )}
+                          />
+                          {techoMensualGraficaPgp > 0 && (
+                            <ReferenceLine
+                              y={techoMensualGraficaPgp}
+                              stroke="#1B2A59"
+                              strokeDasharray="6 4"
+                              strokeWidth={2}
+                              ifOverflow="extendDomain"
+                              label={{
+                                value: `NT: Techo $ ${Math.round(techoMensualGraficaPgp).toLocaleString("es-CO")}`,
+                                position: "insideBottomLeft",
+                                fill: "#1B2A59",
+                                fontSize: 11,
+                                fontWeight: 700,
+                              }}
+                            />
+                          )}
                           <Area
                             type="monotone"
                             dataKey="valorTotal"
@@ -3027,11 +5352,7 @@ export default function App() {
                               dataKey="valorTotal"
                               position="top"
                               offset={10}
-                              formatter={(val) =>
-                                val > 0
-                                  ? `$${Math.round(val / 1_000_000).toLocaleString("es-CO")}M`
-                                  : ""
-                              }
+                              formatter={(val) => (val > 0 ? formatearMillonesExactos(val) : "")}
                               style={{ fill: "#B81450", fontSize: 10, fontWeight: 700 }}
                             />
                           </Area>
@@ -3173,6 +5494,447 @@ export default function App() {
                           </BarChart>
                         </ResponsiveContainer>
                       </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {subVistaPgp === "MENSUAL" && resumenPgp.length > 0 && (
+          <div
+            data-tour="grafica-medicamentos-oncologicos-pgp"
+            className="w-full bg-[#FFFDFD] border border-[#F2C6D4] rounded-2xl p-5 shadow-xs mb-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-[#1B2A59]">
+                      Medicamentos Oncológicos Más Consumidos · Mayor a Menor
+                    </h3>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFF0F5] text-[#D81B60] border border-[#F2C6D4]">
+                      {pgpFiltrosAplicados.fechaInicio} a {pgpFiltrosAplicados.fechaFin}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#EEF2FF] text-[#1B2A59] border border-[#C7D2FE]">
+                      {busquedaMedOncologico.trim()
+                        ? `${medOncologicosFiltrados.length} de ${listaMedOncologicosPgp.length} medicamentos`
+                        : `${listaMedOncologicosPgp.length} medicamentos`}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Ranking de Concepto = MEDICAMENTO ONCOLOGICO (codserv y servicio) ordenado
+                    descendentemente
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {mostrarGraficaMedOncologicos && (
+                  <div className="relative w-full sm:w-72 order-first sm:order-none basis-full sm:basis-auto">
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                    <input
+                      type="text"
+                      value={busquedaMedOncologico}
+                      onChange={(e) => setBusquedaMedOncologico(e.target.value)}
+                      placeholder="Buscar por codserv o medicamento..."
+                      className="w-full pl-9 pr-8 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15 transition"
+                    />
+                    {busquedaMedOncologico && (
+                      <button
+                        type="button"
+                        onClick={() => setBusquedaMedOncologico("")}
+                        title="Limpiar búsqueda"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#D81B60] text-xs font-bold px-1 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                )}
+                {mostrarGraficaMedOncologicos && (
+                  <>
+                    <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setMetricaMedOncologicos("cantidad")}
+                        className={`px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
+                          metricaMedOncologicos === "cantidad"
+                            ? "bg-[#D81B60] text-white"
+                            : "text-[#1B2A59] hover:bg-slate-50"
+                        }`}
+                      >
+                        Por Cantidad
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMetricaMedOncologicos("valor")}
+                        className={`px-3 py-1.5 text-[11px] font-bold border-l border-slate-300 cursor-pointer ${
+                          metricaMedOncologicos === "valor"
+                            ? "bg-[#1B2A59] text-white"
+                            : "text-[#1B2A59] hover:bg-slate-50"
+                        }`}
+                      >
+                        Por Valor ($)
+                      </button>
+                    </div>
+                    {medOncologicosFiltrados.length > 15 && (
+                      <button
+                        type="button"
+                        onClick={() => setVerTodosMedOncologicos((v) => !v)}
+                        className="px-3 py-1.5 text-[11px] font-semibold text-[#D81B60] bg-[#FFF0F5] hover:bg-[#FCE7EF] border border-[#F2C6D4] rounded-lg cursor-pointer"
+                      >
+                        {verTodosMedOncologicos
+                          ? "Ver Top 15"
+                          : `Ver todos (${medOncologicosFiltrados.length})`}
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMostrarGraficaMedOncologicos((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-[#1B2A59] border border-slate-300 transition cursor-pointer shrink-0"
+                >
+                  {mostrarGraficaMedOncologicos ? "Ocultar gráfica" : "Mostrar gráfica"}
+                </button>
+              </div>
+            </div>
+
+            {mostrarGraficaMedOncologicos && (
+              <div className="mt-4 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs">
+                {loadingMedOncologicos ? (
+                  <div className="h-[280px] flex items-center justify-center text-sm text-slate-500">
+                    Cargando medicamentos oncológicos…
+                  </div>
+                ) : busquedaMedOncologico.trim() && medOncologicosFiltrados.length === 0 ? (
+                  <div className="h-[260px] flex flex-col items-center justify-center text-sm text-center px-4 gap-3">
+                    <p className="text-slate-600">
+                      No se encontraron medicamentos oncológicos para &quot;{busquedaMedOncologico.trim()}&quot;
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBusquedaMedOncologico("")}
+                      className="px-4 py-2 text-xs font-bold text-white bg-[#D81B60] hover:bg-[#B81450] rounded-lg cursor-pointer"
+                    >
+                      Limpiar búsqueda
+                    </button>
+                  </div>
+                ) : listaMedOncologicosPgp.length === 0 || medOncologicosChartVisible.length === 0 ? (
+                  <div className="h-[260px] flex items-center justify-center text-sm text-slate-400 text-center px-4">
+                    Sin registros de Concepto = MEDICAMENTO ONCOLOGICO para los filtros aplicados
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-[11px] text-slate-500 mb-3 px-1">
+                      {verTodosMedOncologicos || medOncologicosFiltrados.length <= 15
+                        ? `Mostrando ${medOncologicosChartVisible.length} medicamentos`
+                        : `Mostrando Top 15 de ${medOncologicosFiltrados.length} medicamentos`}
+                      {" · "}
+                      Orden: mayor a menor por{" "}
+                      {metricaMedOncologicos === "valor" ? "valor facturado ($)" : "cantidad consumida"}
+                    </p>
+                    <div
+                      className="w-full"
+                      style={{
+                        height: `${Math.max(320, medOncologicosChartVisible.length * 44)}px`,
+                      }}
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          layout="vertical"
+                          data={medOncologicosChartVisible}
+                          margin={{ top: 8, right: 56, left: 8, bottom: 8 }}
+                        >
+                          <CartesianGrid stroke="#FCE7EF" strokeDasharray="3 3" horizontal={false} />
+                          <XAxis
+                            type="number"
+                            tick={{ fill: "#64748B", fontSize: 11 }}
+                            tickFormatter={(val) => {
+                              if (metricaMedOncologicos === "valor") {
+                                if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(1)}M`;
+                                return `$${Math.round(val / 1000).toLocaleString("es-CO")}K`;
+                              }
+                              return Math.round(val).toLocaleString("es-CO");
+                            }}
+                          />
+                          <YAxis
+                            type="category"
+                            dataKey="etiquetaCorta"
+                            width={220}
+                            tick={{ fill: "#334155", fontSize: 10, fontWeight: 600 }}
+                            tickLine={false}
+                            axisLine={{ stroke: "#F2C6D4" }}
+                          />
+                          <Tooltip
+                            content={(tooltipProps) => (
+                              <CustomTooltipMedOncologicosPgp
+                                {...tooltipProps}
+                                metrica={metricaMedOncologicos}
+                              />
+                            )}
+                            cursor={{ fill: "#FCE7EF", opacity: 0.4 }}
+                          />
+                          <Bar
+                            dataKey="barValue"
+                            fill={metricaMedOncologicos === "valor" ? "#1B2A59" : "#D81B60"}
+                            radius={[0, 6, 6, 0]}
+                            maxBarSize={28}
+                            animationDuration={450}
+                          >
+                            <LabelList
+                              dataKey="barValue"
+                              position="right"
+                              formatter={(val) => {
+                                if (!val || val <= 0) return "";
+                                if (metricaMedOncologicos === "valor") {
+                                  if (val >= 1_000_000) {
+                                    return `$${(val / 1_000_000).toFixed(1)}M`;
+                                  }
+                                  return `$${Math.round(val / 1000).toLocaleString("es-CO")}K`;
+                                }
+                                return Math.round(val).toLocaleString("es-CO");
+                              }}
+                              style={{
+                                fill: metricaMedOncologicos === "valor" ? "#1B2A59" : "#D81B60",
+                                fontSize: 10,
+                                fontWeight: 700,
+                              }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {subVistaPgp === "MENSUAL" && resumenPgp.length > 0 && (
+          <div
+            data-tour="grafica-medicos-pgp"
+            className="w-full bg-[#FFFDFD] border border-[#F2C6D4] rounded-2xl p-5 shadow-xs mb-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-[#1B2A59]">
+                      Consumo PGP por Médico y Especialidad · Mayor a Menor
+                    </h3>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFF0F5] text-[#D81B60] border border-[#F2C6D4]">
+                      {pgpFiltrosAplicados.fechaInicio} a {pgpFiltrosAplicados.fechaFin}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#EEF2FF] text-[#1B2A59] border border-[#C7D2FE]">
+                      {busquedaMedico.trim()
+                        ? `${medicosFiltrados.length} de ${listaMedicosPgp.length} médicos`
+                        : `${listaMedicosPgp.length} médicos`}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Ranking por médico y especialidad (10243 / 10244 · Tarifa DN) ordenado
+                    descendentemente
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {mostrarGraficaMedicos && (
+                  <div className="relative w-full sm:w-72 order-first sm:order-none basis-full sm:basis-auto">
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                    <input
+                      type="text"
+                      value={busquedaMedico}
+                      onChange={(e) => setBusquedaMedico(e.target.value)}
+                      placeholder="Buscar por médico o especialidad..."
+                      className="w-full pl-9 pr-8 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15 transition"
+                    />
+                    {busquedaMedico && (
+                      <button
+                        type="button"
+                        onClick={() => setBusquedaMedico("")}
+                        title="Limpiar búsqueda"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#D81B60] text-xs font-bold px-1 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                )}
+                {mostrarGraficaMedicos && (
+                  <>
+                    <div className="inline-flex rounded-lg border border-slate-300 overflow-hidden bg-white">
+                      <button
+                        type="button"
+                        onClick={() => setMetricaMedicos("cantidad")}
+                        className={`px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
+                          metricaMedicos === "cantidad"
+                            ? "bg-[#D81B60] text-white"
+                            : "text-[#1B2A59] hover:bg-slate-50"
+                        }`}
+                      >
+                        Por Atenciones
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMetricaMedicos("valor")}
+                        className={`px-3 py-1.5 text-[11px] font-bold border-l border-slate-300 cursor-pointer ${
+                          metricaMedicos === "valor"
+                            ? "bg-[#1B2A59] text-white"
+                            : "text-[#1B2A59] hover:bg-slate-50"
+                        }`}
+                      >
+                        Por Valor ($)
+                      </button>
+                    </div>
+                    {medicosFiltrados.length > 15 && (
+                      <button
+                        type="button"
+                        onClick={() => setVerTodosMedicos((v) => !v)}
+                        className="px-3 py-1.5 text-[11px] font-semibold text-[#D81B60] bg-[#FFF0F5] hover:bg-[#FCE7EF] border border-[#F2C6D4] rounded-lg cursor-pointer"
+                      >
+                        {verTodosMedicos
+                          ? "Ver Top 15"
+                          : `Ver todos (${medicosFiltrados.length})`}
+                      </button>
+                    )}
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMostrarGraficaMedicos((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 text-[#1B2A59] border border-slate-300 transition cursor-pointer shrink-0"
+                >
+                  {mostrarGraficaMedicos ? "Ocultar gráfica" : "Mostrar gráfica"}
+                </button>
+              </div>
+            </div>
+
+            {mostrarGraficaMedicos && (
+              <div className="mt-4 bg-white border border-slate-200/90 rounded-2xl p-4 shadow-xs">
+                {loadingMedicos ? (
+                  <div className="h-[280px] flex items-center justify-center text-sm text-slate-500">
+                    Cargando médicos y especialidades…
+                  </div>
+                ) : busquedaMedico.trim() && medicosFiltrados.length === 0 ? (
+                  <div className="h-[260px] flex flex-col items-center justify-center text-sm text-center px-4 gap-3">
+                    <p className="text-slate-600">
+                      No se encontraron médicos para &quot;{busquedaMedico.trim()}&quot;
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBusquedaMedico("")}
+                      className="px-4 py-2 text-xs font-bold text-white bg-[#D81B60] hover:bg-[#B81450] rounded-lg cursor-pointer"
+                    >
+                      Limpiar búsqueda
+                    </button>
+                  </div>
+                ) : listaMedicosPgp.length === 0 || medicosChartVisible.length === 0 ? (
+                  <div className="h-[260px] flex items-center justify-center text-sm text-slate-400 text-center px-4">
+                    Sin registros de médico y especialidad para los filtros aplicados
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-[11px] text-slate-500 mb-3 px-1">
+                      {verTodosMedicos || medicosFiltrados.length <= 15
+                        ? `Mostrando ${medicosChartVisible.length} médicos`
+                        : `Mostrando Top 15 de ${medicosFiltrados.length} médicos`}
+                      {" · "}
+                      Orden: mayor a menor por{" "}
+                      {metricaMedicos === "valor" ? "valor facturado ($)" : "cantidad de atenciones"}
+                    </p>
+                    <div
+                      className="w-full"
+                      style={{
+                        height: `${Math.max(320, medicosChartVisible.length * 44)}px`,
+                      }}
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          layout="vertical"
+                          data={medicosChartVisible}
+                          margin={{ top: 8, right: 56, left: 8, bottom: 8 }}
+                        >
+                          <CartesianGrid stroke="#FCE7EF" strokeDasharray="3 3" horizontal={false} />
+                          <XAxis
+                            type="number"
+                            tick={{ fill: "#64748B", fontSize: 11 }}
+                            tickFormatter={(val) => {
+                              if (metricaMedicos === "valor") {
+                                if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(1)}M`;
+                                return `$${Math.round(val / 1000).toLocaleString("es-CO")}K`;
+                              }
+                              return Math.round(val).toLocaleString("es-CO");
+                            }}
+                          />
+                          <YAxis
+                            type="category"
+                            dataKey="etiquetaCorta"
+                            width={220}
+                            tick={{ fill: "#334155", fontSize: 10, fontWeight: 600 }}
+                            tickLine={false}
+                            axisLine={{ stroke: "#F2C6D4" }}
+                          />
+                          <Tooltip
+                            content={(tooltipProps) => (
+                              <CustomTooltipMedicosPgp {...tooltipProps} metrica={metricaMedicos} />
+                            )}
+                            cursor={{ fill: "#FCE7EF", opacity: 0.4 }}
+                          />
+                          <Bar
+                            dataKey="barValue"
+                            fill={metricaMedicos === "valor" ? "#1B2A59" : "#D81B60"}
+                            radius={[0, 6, 6, 0]}
+                            maxBarSize={28}
+                            animationDuration={450}
+                          >
+                            <LabelList
+                              dataKey="barValue"
+                              position="right"
+                              formatter={(val) => {
+                                if (!val || val <= 0) return "";
+                                if (metricaMedicos === "valor") {
+                                  if (val >= 1_000_000) {
+                                    return `$${(val / 1_000_000).toFixed(1)}M`;
+                                  }
+                                  return `$${Math.round(val / 1000).toLocaleString("es-CO")}K`;
+                                }
+                                return Math.round(val).toLocaleString("es-CO");
+                              }}
+                              style={{
+                                fill: metricaMedicos === "valor" ? "#1B2A59" : "#D81B60",
+                                fontSize: 10,
+                                fontWeight: 700,
+                              }}
+                            />
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
                     </div>
                   </>
                 )}
@@ -3449,6 +6211,13 @@ export default function App() {
                         <td className="border border-[#F2C6D4] px-2 py-1 text-right font-mono">{formatCOP(p.total)}</td>
                       </tr>
                     ))}
+                    {cargandoDetallePgp && detallePacientesPagina.length === 0 && (
+                      <tr>
+                        <td colSpan={14} className="text-center py-6 text-slate-500">
+                          Cargando filas del detalle…
+                        </td>
+                      </tr>
+                    )}
                     {detallePacientesPagina.length === 0 && !cargandoDetallePgp && (
                       <tr>
                         <td colSpan={14} className="text-center py-8 text-slate-500">
@@ -3842,7 +6611,12 @@ export default function App() {
         <div className="flex items-center gap-2 flex-wrap shrink-0">
           <span className="text-xs text-white/85 flex items-center gap-1.5 flex-wrap">
             <span>{user?.nombre}</span>
-            {user?.rol && (
+            {(user?.portal_rol === "admin" || user?.rol === "ADMIN") && (
+              <span className="px-2 py-0.5 rounded bg-white/20 text-[10px] font-bold uppercase tracking-wide text-amber-100">
+                ADMIN
+              </span>
+            )}
+            {user?.rol && user?.portal_rol !== "admin" && user?.rol !== "ADMIN" && (
               <span className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-semibold uppercase tracking-wide">
                 {user.rol}
               </span>
@@ -4009,11 +6783,42 @@ export default function App() {
             >
               <span>Comparativo y Alertas PGP</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                compSrvMesAutoRef.current = false;
+                setVistaActiva("COMPARATIVO_SERVICIOS");
+              }}
+              className={`px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition flex items-center gap-2 cursor-pointer ${
+                vistaActiva === "COMPARATIVO_SERVICIOS"
+                  ? "bg-[#D81B60] text-white shadow-md shadow-[#D81B60]/20"
+                  : "bg-[#FCE7EF] text-[#1B2A59] hover:bg-[#F8D0E0]"
+              }`}
+            >
+              <span>Comparativo Servicios Específicos</span>
+            </button>
+            {esAdmin && (
+              <button
+                type="button"
+                onClick={() => setVistaActiva("USUARIOS")}
+                className={
+                  vistaActiva === "USUARIOS"
+                    ? "text-xs font-semibold px-4 py-2 rounded-lg bg-[#D81B60] text-white cursor-pointer"
+                    : "text-xs font-semibold px-4 py-2 rounded-lg bg-[#FCE7EF] text-[#1B2A59] border border-[#F2C6D4] hover:bg-[#FDF7F9] cursor-pointer"
+                }
+              >
+                Gestión de Usuarios
+              </button>
+            )}
           </section>
+
+          {vistaActiva === "USUARIOS" && esAdmin && renderVistaGestionUsuarios()}
 
           {vistaActiva === "PACIENTES_PGP" && renderVistaPacientesPgp()}
 
           {vistaActiva === "COMPARATIVO_PGP" && renderVistaComparativoPgp()}
+
+          {vistaActiva === "COMPARATIVO_SERVICIOS" && renderVistaComparativoServicios()}
 
           {vistaActiva === "NOTA_TECNICA" && (
           <>

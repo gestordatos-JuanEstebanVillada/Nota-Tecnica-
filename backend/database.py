@@ -1,4 +1,5 @@
 import os
+import threading
 import traceback
 from typing import Optional
 
@@ -6,6 +7,9 @@ import oracledb
 from dotenv import load_dotenv
 
 load_dotenv()
+
+_pool = None
+_pool_lock = threading.Lock()
 
 
 def _env_first(*keys: str, default: Optional[str] = None) -> Optional[str]:
@@ -34,19 +38,46 @@ def oracle_config_status() -> dict:
     }
 
 
-def get_connection():
+def _dsn() -> str:
+    return f"{SCSE_DB_IP}:{SCSE_DB_PORT}/{SCSE_DB_DATABASE}"
+
+
+def init_oracle_pool() -> None:
+    global _pool
+    if _pool is not None:
+        return
     if not SCSE_DB_PASSWD:
         raise RuntimeError(
             "Contraseña Oracle no configurada. Defina DB_PASSWORD (o SCSE_DB_PASSWD) "
             "en el archivo .env de la raíz del proyecto antes de docker compose up."
         )
-    dsn = f"{SCSE_DB_IP}:{SCSE_DB_PORT}/{SCSE_DB_DATABASE}"
+    with _pool_lock:
+        if _pool is not None:
+            return
+        try:
+            _pool = oracledb.create_pool(
+                user=SCSE_DB_USER,
+                password=SCSE_DB_PASSWD,
+                dsn=_dsn(),
+                min=2,
+                max=10,
+                increment=1,
+            )
+        except oracledb.Error as exc:
+            traceback.print_exc()
+            raise RuntimeError(
+                f"No se pudo crear el pool Oracle ({SCSE_DB_USER}@{_dsn()}): {exc}"
+            ) from exc
+
+
+def get_connection():
+    init_oracle_pool()
     try:
-        return oracledb.connect(user=SCSE_DB_USER, password=SCSE_DB_PASSWD, dsn=dsn)
+        return _pool.acquire()
     except oracledb.Error as exc:
         traceback.print_exc()
         raise RuntimeError(
-            f"No se pudo conectar a Oracle ({SCSE_DB_USER}@{SCSE_DB_IP}:{SCSE_DB_PORT}/{SCSE_DB_DATABASE}): {exc}"
+            f"No se pudo obtener conexión del pool Oracle ({SCSE_DB_USER}@{_dsn()}): {exc}"
         ) from exc
 
 

@@ -1,6 +1,7 @@
 import io
 import json
 import re
+import threading
 import time
 import traceback
 import unicodedata
@@ -9,11 +10,14 @@ from typing import List, Optional
 import oracledb
 from fastapi import FastAPI, UploadFile, File, Depends, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from database import get_connection, oracle_config_status, asegurar_columna_observacion
+from database import get_connection, init_oracle_pool, oracle_config_status, asegurar_columna_observacion
+from pgp_tmpbi1_ram import get_pgp_ram_store
 from auth import router as auth_router, get_current_user
+from users import router as usuarios_router
 from excel_service import parsear_excel_nota_tecnica, generar_excel_nota_tecnica
 
 app = FastAPI(title="API Nota Técnica PGP - Liga Contra el Cáncer")
@@ -25,16 +29,57 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 app.include_router(auth_router)
+app.include_router(usuarios_router)
+
+
+def _pgp_ram_refresh_worker() -> None:
+    """Precarga y refresca tmpbi1 en RAM (año actual) cada 15 minutos."""
+    while True:
+        try:
+            init_oracle_pool()
+            conn = get_connection()
+            cur = conn.cursor()
+            try:
+                mapa = obtener_mapa_cie10(cur)
+                anio = date.today().year
+                store = get_pgp_ram_store()
+                col_nombre = _resolver_col_nombre_tmpbi1(cur)
+                col_cant = _resolver_col_cant_tmpbi1(cur)
+                col_pac = _resolver_col_paciente_tmpbi1(cur)
+                med_ok = _tmpbi1_medico_especialidad_disponible(cur)
+                store.refresh_year_background(
+                    cur,
+                    anio,
+                    mapa,
+                    configurar_cursor=_configurar_cursor_pgp,
+                    col_nombre=col_nombre,
+                    col_cant=col_cant,
+                    col_pac=col_pac,
+                    medico_disponible=med_ok,
+                )
+                _pgp_warm_query_cache_todas_vistas(cur, anio)
+            finally:
+                cur.close()
+                conn.close()
+        except Exception as exc:
+            print(f"Advertencia refresco caché PGP RAM: {exc}")
+        time.sleep(15 * 60)
 
 
 @app.on_event("startup")
 def on_startup():
     try:
+        init_oracle_pool()
+    except Exception as e:
+        print("Advertencia al inicializar pool Oracle:", e)
+    try:
         asegurar_columna_observacion()
     except Exception as e:
         print("Advertencia al verificar columna OBSERVACION:", e)
+    threading.Thread(target=_pgp_ram_refresh_worker, daemon=True, name="pgp-ram-refresh").start()
 
 
 @app.exception_handler(Exception)
@@ -735,15 +780,44 @@ _CIE10_CACHE = {
 }
 
 _PGP_QUERY_CACHE: dict = {}
-_PGP_CACHE_MAX = 30
-_PGP_CACHE_TTL = 60
+_PGP_CACHE_MAX = 120
+_PGP_CACHE_TTL = 900
 
 _TMPBI1_COL_NOMBRE: dict = {"col": None}
+_TMPBI1_COL_CANT: dict = {"col": None}
+_TMPBI1_COL_PACIENTE: dict = {"col": None}
+_TMPBI1_MEDICO_ESP: dict = {"ok": None}
 
 
 def _configurar_cursor_pgp(cur) -> None:
-    cur.arraysize = 5000
-    cur.prefetchrows = 5001
+    cur.arraysize = 10000
+    cur.prefetchrows = 10000
+
+
+def _pgp_ensure_ram(cur, mapa_cie10: dict, f_ini: str, f_fin: str) -> bool:
+    try:
+        store = get_pgp_ram_store()
+        years = store._years_for_range(f_ini, f_fin)
+        if not years:
+            return False
+        col_nombre = _resolver_col_nombre_tmpbi1(cur)
+        col_cant = _resolver_col_cant_tmpbi1(cur)
+        col_pac = _resolver_col_paciente_tmpbi1(cur)
+        med_ok = _tmpbi1_medico_especialidad_disponible(cur)
+        store.ensure_years(
+            cur,
+            years,
+            mapa_cie10,
+            configurar_cursor=_configurar_cursor_pgp,
+            col_nombre=col_nombre,
+            col_cant=col_cant,
+            col_pac=col_pac,
+            medico_disponible=med_ok,
+        )
+        return store.ready_for_range(f_ini, f_fin)
+    except Exception:
+        traceback.print_exc()
+        return False
 
 
 def obtener_mapa_cie10(cur) -> dict:
@@ -792,6 +866,7 @@ def obtener_agrupappales_con_datos_pgp(
     dx1: str = "",
     agrupappal: str = "ALL",
     codserv: str = "",
+    servicio: str = "",
 ) -> list[str]:
     where_sql, params, vacio = _construir_filtros_pgp(
         f_ini,
@@ -803,14 +878,21 @@ def obtener_agrupappales_con_datos_pgp(
         codserv,
         mapa_cie10,
         aplicar_filtro_agrupappal=False,
+        servicio=servicio,
     )
     if vacio:
         return []
 
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_agrupappales_con_datos(
+            mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv, servicio
+        )
+
     _configurar_cursor_pgp(cur)
     cur.execute(
         f"""
-        SELECT TRIM(t.agrupappal) AS val
+        SELECT /*+ PARALLEL(t, 4) */ TRIM(t.agrupappal) AS val
         FROM tmpbi1 t
         WHERE {where_sql}
           AND t.agrupappal IS NOT NULL
@@ -835,14 +917,16 @@ def _pgp_cache_key(
     codserv: str,
     tipo: str,
     orden_total: str = "default",
+    servicio: str = "",
 ) -> str:
     orden_key = ""
     if tipo == "detalle":
         orden_key = f"|{(orden_total or 'default').strip().lower()}"
+    servicio_key = (servicio or "").strip().upper()
     return (
         f"{tipo}|{id_nota}|{f_ini}|{f_fin}|{codempresa}|{agrupador}|"
         f"{(dx1 or '').strip().upper()}|{(agrupappal or 'ALL').strip().upper()}|"
-        f"{(codserv or '').strip().upper()}{orden_key}"
+        f"{(codserv or '').strip().upper()}|{servicio_key}{orden_key}"
     )
 
 
@@ -878,6 +962,205 @@ def _pgp_cache_set(tipo: str, key: str, data) -> None:
         oldest_key = min(_PGP_QUERY_CACHE, key=lambda k: _PGP_QUERY_CACHE[k]["ts"])
         _PGP_QUERY_CACHE.pop(oldest_key, None)
     _PGP_QUERY_CACHE[key] = {"ts": time.time(), "tipo": tipo, "data": data}
+
+
+def _ids_notas_sanitas_warm(cur) -> list[int]:
+    cur.execute(
+        """
+        SELECT ID_NOTA FROM NT_CABECERA
+        WHERE UPPER(TRIM(CONTRATANTE)) LIKE '%SANITAS%'
+        ORDER BY ID_NOTA ASC
+        """
+    )
+    return [int(r[0]) for r in cur.fetchall()]
+
+
+def _pgp_warm_resumen_cache(
+    cur,
+    id_nota: int,
+    f_ini: str,
+    f_fin: str,
+    eps_info: dict,
+    mapa_cie10: dict,
+) -> None:
+    cache_key = _pgp_cache_key(
+        id_nota, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", "resumen", servicio=""
+    )
+    if _pgp_cache_get("resumen", cache_key) is not None:
+        return
+    lista_agrupappales = obtener_agrupappales_con_datos_pgp(
+        cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", ""
+    )
+    lista_agrupadores = list(mapa_cie10.get("agrupadores_ordenados", []))
+    filas, pacientes_unicos = _pgp_resumen_sanitas(
+        cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", ""
+    )
+    ranking_agrupappal = _pgp_ranking_agrupappal_sanitas(
+        cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", ""
+    )
+    payload = {
+        "configurado": True,
+        "contratante": eps_info["contratante"],
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        "agrupadores": lista_agrupadores,
+        "agrupappales": lista_agrupappales,
+        "pacientes_unicos_rango": pacientes_unicos,
+        "por_agrupador": [],
+        "ranking_agrupappal": ranking_agrupappal,
+        "data": filas,
+    }
+    _pgp_cache_set("resumen", cache_key, payload)
+
+
+def _pgp_warm_med_onco_cache(cur, id_nota: int, f_ini: str, f_fin: str, eps_info: dict, mapa_cie10: dict) -> None:
+    cache_key = _pgp_cache_key(
+        id_nota, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", "med_onco", servicio=""
+    )
+    if _pgp_cache_get("med_onco", cache_key) is not None:
+        return
+    items = _pgp_medicamentos_oncologicos_sanitas(
+        cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", ""
+    )
+    _pgp_cache_set(
+        "med_onco",
+        cache_key,
+        {
+            "configurado": True,
+            "contratante": eps_info["contratante"],
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            "items": items,
+        },
+    )
+
+
+def _pgp_warm_medicos_cache(cur, id_nota: int, f_ini: str, f_fin: str, eps_info: dict, mapa_cie10: dict) -> None:
+    cache_key = _pgp_cache_key(
+        id_nota, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", "medicos_v1", servicio=""
+    )
+    if _pgp_cache_get("medicos_v1", cache_key) is not None:
+        return
+    items = _pgp_medicos_sanitas(
+        cur, mapa_cie10, f_ini, f_fin, "ALL", "ALL", "", "ALL", "", ""
+    )
+    _pgp_cache_set(
+        "medicos_v1",
+        cache_key,
+        {
+            "configurado": True,
+            "contratante": eps_info["contratante"],
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            "items": items,
+        },
+    )
+
+
+def _pgp_warm_comparativo_cache(cur, id_nota: int, anio: int, eps_info: dict) -> None:
+    f_ini = f"{anio}-01-01"
+    f_fin = f"{anio}-12-31"
+    cache_key = _pgp_comparativo_cache_key(id_nota, f_ini, f_fin, "ALL")
+    if _pgp_cache_get("comparativo", cache_key) is not None:
+        return
+    nota = obtener_nota_completa(id_nota)
+    store = get_pgp_ram_store()
+    mapa = obtener_mapa_cie10(cur)
+    if _pgp_ensure_ram(cur, mapa, f_ini, f_fin):
+        filas = store.query_comparativo_filas(f_ini, f_fin, "ALL")
+    else:
+        where_sql, params = _where_sql_comparativo_pgp(f_ini, f_fin, "ALL")
+        _configurar_cursor_pgp(cur)
+        cur.execute(
+            f"""
+            SELECT /*+ PARALLEL(t, 4) */
+                COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL'),
+                TO_CHAR(t.fecha, 'YYYY-MM'),
+                SUM(NVL(t.total, 0)),
+                COUNT(DISTINCT t.identificacion),
+                COUNT(*)
+            FROM tmpbi1 t
+            WHERE {where_sql}
+            GROUP BY COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL'), TO_CHAR(t.fecha, 'YYYY-MM')
+            ORDER BY 1, 2
+            """,
+            params,
+        )
+        filas = cur.fetchall()
+    comparativo = construir_comparativo_pgp(nota, filas, anio)
+    payload = {
+        "configurado": True,
+        "contratante": eps_info["contratante"],
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        **comparativo,
+    }
+    _pgp_cache_set("comparativo", cache_key, payload)
+
+
+def _pgp_warm_comparativo_servicios_cache(cur, id_nota: int, anio: int, eps_info: dict) -> None:
+    f_ini = f"{anio}-01-01"
+    f_fin = f"{anio}-12-31"
+    cache_key = _pgp_comparativo_servicios_cache_key(id_nota, anio, "ALL")
+    if _pgp_cache_get("comparativo_servicios_v2", cache_key) is not None:
+        return
+    nota = obtener_nota_completa(id_nota)
+    techos = _techos_cups_desde_nota(nota)
+    col_cant = _resolver_col_cant_tmpbi1(cur)
+    store = get_pgp_ram_store()
+    mapa = obtener_mapa_cie10(cur)
+    if _pgp_ensure_ram(cur, mapa, f_ini, f_fin):
+        filas = store.query_comparativo_servicios_filas(f_ini, f_fin, "ALL", col_cant)
+    else:
+        where_sql, params = _where_sql_comparativo_pgp(f_ini, f_fin, "ALL")
+        col_pac = _resolver_col_paciente_tmpbi1(cur)
+        cantidad_sql = f"SUM(NVL(t.{col_cant}, 1))" if col_cant else "COUNT(*)"
+        _configurar_cursor_pgp(cur)
+        cur.execute(
+            f"""
+            SELECT /*+ PARALLEL(t, 4) */
+                UPPER(TRIM(t.codserv)),
+                MAX(UPPER(TRIM(t.servicio))),
+                EXTRACT(MONTH FROM t.fecha),
+                {cantidad_sql},
+                COUNT(*),
+                COUNT(DISTINCT TRIM(t.{col_pac})),
+                SUM(NVL(t.total, 0))
+            FROM tmpbi1 t
+            WHERE {where_sql} AND TRIM(t.codserv) IS NOT NULL
+            GROUP BY UPPER(TRIM(t.codserv)), EXTRACT(MONTH FROM t.fecha)
+            ORDER BY 1, 3
+            """,
+            params,
+        )
+        filas = cur.fetchall()
+    comparativo = construir_comparativo_servicios_pgp(techos, filas, anio)
+    payload = {
+        "configurado": True,
+        "contratante": eps_info["contratante"],
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        **comparativo,
+    }
+    _pgp_cache_set("comparativo_servicios_v2", cache_key, payload)
+
+
+def _pgp_warm_query_cache_todas_vistas(cur, anio: int) -> None:
+    f_ini = f"{anio}-01-01"
+    f_fin = f"{anio}-12-31"
+    mapa_cie10 = obtener_mapa_cie10(cur)
+    for id_nota in _ids_notas_sanitas_warm(cur):
+        try:
+            eps_info = obtener_config_eps_nota(cur, id_nota)
+            if not eps_info["configurado"] or eps_info["eps_key"] != "SANITAS":
+                continue
+            _pgp_warm_resumen_cache(cur, id_nota, f_ini, f_fin, eps_info, mapa_cie10)
+            _pgp_warm_med_onco_cache(cur, id_nota, f_ini, f_fin, eps_info, mapa_cie10)
+            _pgp_warm_medicos_cache(cur, id_nota, f_ini, f_fin, eps_info, mapa_cie10)
+            _pgp_warm_comparativo_cache(cur, id_nota, anio, eps_info)
+            _pgp_warm_comparativo_servicios_cache(cur, id_nota, anio, eps_info)
+        except Exception as exc:
+            print(f"Warm-up PGP omitido nota {id_nota}: {exc}")
 
 
 def _condicion_fecha_pgp() -> str:
@@ -953,6 +1236,7 @@ def _construir_filtros_pgp(
     *,
     aplicar_filtro_agrupappal: bool = True,
     aplicar_filtro_codserv: bool = True,
+    servicio: str = "",
 ) -> tuple[str, dict, bool]:
     dx1 = (dx1 or "").strip()
     condiciones = [
@@ -975,6 +1259,11 @@ def _construir_filtros_pgp(
     if aplicar_filtro_codserv and codserv_limpio:
         condiciones.append("UPPER(TRIM(t.codserv)) LIKE :codserv_like")
         params["codserv_like"] = f"%{codserv_limpio.upper()}%"
+
+    servicio_limpio = (servicio or "").strip()
+    if servicio_limpio:
+        condiciones.append("UPPER(TRIM(t.servicio)) LIKE :filtro_servicio")
+        params["filtro_servicio"] = f"%{servicio_limpio.upper()}%"
 
     if codempresa in ("10243", "10244"):
         condiciones.append("t.codempresa = :codempresa")
@@ -1016,6 +1305,56 @@ def _resolver_col_nombre_tmpbi1(cur) -> Optional[str]:
     )
     _TMPBI1_COL_NOMBRE["col"] = col_nombre
     return col_nombre
+
+
+def _resolver_col_cant_tmpbi1(cur) -> Optional[str]:
+    if _TMPBI1_COL_CANT["col"] is not None:
+        return _TMPBI1_COL_CANT["col"]
+    cur.execute("""
+        SELECT COLUMN_NAME
+        FROM ALL_TAB_COLUMNS
+        WHERE TABLE_NAME = 'TMPBI1'
+          AND COLUMN_NAME IN ('CANT', 'CANTIDAD')
+    """)
+    cols_disponibles = {r[0].upper() for r in cur.fetchall()}
+    col_cant = next((c for c in ("CANT", "CANTIDAD") if c in cols_disponibles), None)
+    _TMPBI1_COL_CANT["col"] = col_cant
+    return col_cant
+
+
+def _tmpbi1_medico_especialidad_disponible(cur) -> bool:
+    if _TMPBI1_MEDICO_ESP["ok"] is not None:
+        return _TMPBI1_MEDICO_ESP["ok"]
+    cur.execute("""
+        SELECT COLUMN_NAME
+        FROM ALL_TAB_COLUMNS
+        WHERE TABLE_NAME = 'TMPBI1'
+          AND COLUMN_NAME IN ('MEDICO', 'ESPECIALIDAD')
+    """)
+    cols = {r[0].upper() for r in cur.fetchall()}
+    ok = "MEDICO" in cols and "ESPECIALIDAD" in cols
+    _TMPBI1_MEDICO_ESP["ok"] = ok
+    return ok
+
+
+def _resolver_col_paciente_tmpbi1(cur) -> str:
+    if _TMPBI1_COL_PACIENTE["col"] is not None:
+        return _TMPBI1_COL_PACIENTE["col"] or "IDENTIFICACION"
+    cur.execute("""
+        SELECT COLUMN_NAME
+        FROM ALL_TAB_COLUMNS
+        WHERE TABLE_NAME = 'TMPBI1'
+          AND COLUMN_NAME IN ('PACIDE', 'IDENTIFICACION')
+    """)
+    cols_disponibles = {r[0].upper() for r in cur.fetchall()}
+    if "PACIDE" in cols_disponibles:
+        col_pac = "PACIDE"
+    elif "IDENTIFICACION" in cols_disponibles:
+        col_pac = "IDENTIFICACION"
+    else:
+        col_pac = "IDENTIFICACION"
+    _TMPBI1_COL_PACIENTE["col"] = col_pac
+    return col_pac
 
 
 def _pivot_resumen_pgp_python(rows_agregadas) -> list:
@@ -1066,6 +1405,7 @@ def _pgp_resumen_sanitas(
     dx1: str = "",
     agrupappal: str = "ALL",
     codserv: str = "",
+    servicio: str = "",
 ) -> tuple[list, int]:
     where_sql, params, vacio = _construir_filtros_pgp(
         f_ini,
@@ -1076,13 +1416,29 @@ def _pgp_resumen_sanitas(
         agrupappal,
         codserv,
         mapa_cie10,
+        servicio=servicio,
     )
     if vacio:
         return [], 0
 
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_resumen(
+            mapa_cie10,
+            f_ini,
+            f_fin,
+            codempresa,
+            agrupador,
+            dx1,
+            agrupappal,
+            codserv,
+            servicio,
+            _pivot_resumen_pgp_python,
+        )
+
     _configurar_cursor_pgp(cur)
     query_agr = f"""
-        SELECT
+        SELECT /*+ PARALLEL(t, 4) */
             GROUPING(t.agrupaempresa) AS g_agr,
             GROUPING(t.codempresa) AS g_cod,
             GROUPING(EXTRACT(MONTH FROM t.fecha)) AS g_mes,
@@ -1123,6 +1479,7 @@ def _pgp_ranking_agrupappal_sanitas(
     dx1: str = "",
     agrupappal: str = "ALL",
     codserv: str = "",
+    servicio: str = "",
 ) -> list:
     where_sql, params, vacio = _construir_filtros_pgp(
         f_ini,
@@ -1133,14 +1490,21 @@ def _pgp_ranking_agrupappal_sanitas(
         agrupappal,
         codserv,
         mapa_cie10,
+        servicio=servicio,
     )
     if vacio:
         return []
 
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_ranking_agrupappal(
+            mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv, servicio
+        )
+
     _configurar_cursor_pgp(cur)
     cur.execute(
         f"""
-        SELECT
+        SELECT /*+ PARALLEL(t, 4) */
             COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL') AS agrupappal,
             SUM(NVL(t.total, 0)) AS total_facturado,
             COUNT(DISTINCT t.identificacion) AS total_pacientes,
@@ -1174,6 +1538,7 @@ def _pgp_por_agrupador_sanitas(
     dx1: str = "",
     agrupappal: str = "ALL",
     codserv: str = "",
+    servicio: str = "",
 ) -> list:
     where_sql, params, vacio = _construir_filtros_pgp(
         f_ini,
@@ -1184,14 +1549,21 @@ def _pgp_por_agrupador_sanitas(
         agrupappal,
         codserv,
         mapa_cie10,
+        servicio=servicio,
     )
     if vacio:
         return []
 
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_por_agrupador(
+            mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv, servicio
+        )
+
     _configurar_cursor_pgp(cur)
     cur.execute(
         f"""
-        SELECT
+        SELECT /*+ PARALLEL(t, 4) */
             t.codempresa,
             UPPER(TRIM(t.dx1)) AS dx1,
             COUNT(*) AS registros,
@@ -1259,6 +1631,7 @@ def _pgp_detalle_sanitas(
     agrupappal: str = "ALL",
     codserv: str = "",
     orden_total: str = "default",
+    servicio: str = "",
 ) -> list:
     where_sql, params, vacio = _construir_filtros_pgp(
         f_ini,
@@ -1269,9 +1642,25 @@ def _pgp_detalle_sanitas(
         agrupappal,
         codserv,
         mapa_cie10,
+        servicio=servicio,
     )
     if vacio:
         return []
+
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_detalle(
+            mapa_cie10,
+            f_ini,
+            f_fin,
+            codempresa,
+            agrupador,
+            dx1,
+            agrupappal,
+            codserv,
+            orden_total,
+            servicio,
+        )
 
     col_nombre = _resolver_col_nombre_tmpbi1(cur)
     col_nombre_sql = f"t.{col_nombre}" if col_nombre else "''"
@@ -1280,7 +1669,7 @@ def _pgp_detalle_sanitas(
     order_by_sql = _orden_sql_detalle_pgp(orden_limpio)
 
     query = f"""
-        SELECT
+        SELECT /*+ PARALLEL(t, 4) */
             TO_CHAR(TRUNC(t.fecha), 'YYYY-MM-DD') AS fecha,
             TO_CHAR(t.fecha, 'YYYY-MM') AS mes,
             t.agrupaempresa,
@@ -1336,6 +1725,209 @@ def _pgp_detalle_sanitas(
     return registros
 
 
+def _pgp_medicamentos_oncologicos_sanitas(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str = "ALL",
+    agrupador: str = "ALL",
+    dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
+    servicio: str = "",
+) -> list:
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
+        servicio=servicio,
+    )
+    if vacio:
+        return []
+
+    col_cant = _resolver_col_cant_tmpbi1(cur)
+    col_pac = _resolver_col_paciente_tmpbi1(cur)
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_medicamentos(
+            mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv, servicio, col_cant
+        )
+
+    if col_cant:
+        cantidad_sql = f"SUM(NVL(t.{col_cant}, 1))"
+    else:
+        cantidad_sql = "COUNT(*)"
+
+    where_concepto = (
+        f"{where_sql} AND UPPER(TRIM(t.concepto)) = 'MEDICAMENTO ONCOLOGICO'"
+    )
+
+    query = f"""
+        SELECT /*+ PARALLEL(t, 4) */
+            NVL(TRIM(t.codserv), 'SIN_CODIGO') AS codserv,
+            NVL(UPPER(TRIM(t.servicio)), 'SIN DESCRIPCIÓN') AS servicio,
+            {cantidad_sql} AS cantidad_consumida,
+            COUNT(*) AS registros,
+            COUNT(DISTINCT TRIM(t.{col_pac})) AS pacientes_unicos,
+            SUM(NVL(t.total, 0)) AS valor_total
+        FROM tmpbi1 t
+        WHERE {where_concepto}
+        GROUP BY
+            NVL(TRIM(t.codserv), 'SIN_CODIGO'),
+            NVL(UPPER(TRIM(t.servicio)), 'SIN DESCRIPCIÓN')
+        ORDER BY 3 DESC, 6 DESC
+    """
+    _configurar_cursor_pgp(cur)
+    cur.execute(query, params)
+    items = []
+    for row in cur.fetchall():
+        items.append({
+            "codserv": str(row[0] or "SIN_CODIGO"),
+            "servicio": str(row[1] or "SIN DESCRIPCIÓN"),
+            "cantidad_consumida": float(row[2] or 0),
+            "registros": int(row[3] or 0),
+            "pacientes_unicos": int(row[4] or 0),
+            "valor_total": float(row[5] or 0),
+        })
+    return items
+
+
+def _pgp_medicos_sanitas(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str = "ALL",
+    agrupador: str = "ALL",
+    dx1: str = "",
+    agrupappal: str = "ALL",
+    codserv: str = "",
+    servicio: str = "",
+) -> list:
+    if not _tmpbi1_medico_especialidad_disponible(cur):
+        return []
+
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini,
+        f_fin,
+        codempresa,
+        agrupador,
+        dx1,
+        agrupappal,
+        codserv,
+        mapa_cie10,
+        servicio=servicio,
+    )
+    if vacio:
+        return []
+
+    col_pac = _resolver_col_paciente_tmpbi1(cur)
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_medicos(
+            mapa_cie10, f_ini, f_fin, codempresa, agrupador, dx1, agrupappal, codserv, servicio, True
+        )
+
+    where_med = f"{where_sql} AND TRIM(t.medico) IS NOT NULL"
+
+    query = f"""
+        SELECT /*+ PARALLEL(t, 4) */
+            NVL(UPPER(TRIM(t.medico)), 'SIN MÉDICO ASIGNADO') AS medico,
+            NVL(UPPER(TRIM(t.especialidad)), 'SIN ESPECIALIDAD') AS especialidad,
+            COUNT(*) AS cantidad_atenciones,
+            COUNT(DISTINCT TRIM(t.{col_pac})) AS pacientes_unicos,
+            SUM(NVL(t.total, 0)) AS valor_total
+        FROM tmpbi1 t
+        WHERE {where_med}
+        GROUP BY
+            NVL(UPPER(TRIM(t.medico)), 'SIN MÉDICO ASIGNADO'),
+            NVL(UPPER(TRIM(t.especialidad)), 'SIN ESPECIALIDAD')
+        ORDER BY 3 DESC, 5 DESC
+    """
+    _configurar_cursor_pgp(cur)
+    cur.execute(query, params)
+    items = []
+    for row in cur.fetchall():
+        items.append({
+            "medico": str(row[0] or "SIN MÉDICO ASIGNADO"),
+            "especialidad": str(row[1] or "SIN ESPECIALIDAD"),
+            "cantidad_atenciones": int(row[2] or 0),
+            "pacientes_unicos": int(row[3] or 0),
+            "valor_total": float(row[4] or 0),
+        })
+    return items
+
+
+def _pgp_servicios_sugerencias_sanitas(
+    cur,
+    mapa_cie10: dict,
+    f_ini: str,
+    f_fin: str,
+    codempresa: str,
+    q: str,
+) -> list:
+    where_sql, params, vacio = _construir_filtros_pgp(
+        f_ini,
+        f_fin,
+        codempresa,
+        "ALL",
+        "",
+        "ALL",
+        "",
+        mapa_cie10,
+        aplicar_filtro_agrupappal=False,
+        aplicar_filtro_codserv=False,
+        servicio="",
+    )
+    if vacio:
+        return []
+
+    q_limpio = (q or "").strip().upper()
+    if not q_limpio:
+        return []
+
+    params["filtro_q"] = f"%{q_limpio}%"
+    where_busqueda = f"{where_sql} AND UPPER(TRIM(t.servicio)) LIKE :filtro_q"
+
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa_cie10, f_ini, f_fin):
+        return store.query_servicios_sugerencias(mapa_cie10, f_ini, f_fin, codempresa, q)
+
+    query = f"""
+        SELECT servicio, codserv, registros
+        FROM (
+            SELECT /*+ PARALLEL(t, 4) */
+                NVL(UPPER(TRIM(t.servicio)), '') AS servicio,
+                MIN(TRIM(t.codserv)) AS codserv,
+                COUNT(*) AS registros
+            FROM tmpbi1 t
+            WHERE {where_busqueda}
+            GROUP BY NVL(UPPER(TRIM(t.servicio)), '')
+            ORDER BY COUNT(*) DESC, servicio ASC
+        )
+        WHERE ROWNUM <= 25
+    """
+    _configurar_cursor_pgp(cur)
+    cur.execute(query, params)
+    items = []
+    for row in cur.fetchall():
+        serv = str(row[0] or "").strip()
+        if not serv:
+            continue
+        items.append({
+            "servicio": serv,
+            "codserv": str(row[1] or "").strip() or None,
+            "registros": int(row[2] or 0),
+        })
+    return items
+
+
 @app.get("/api/notas-tecnicas/{id_nota}/pgp-resumen-mensual")
 def obtener_resumen_mensual_pgp_por_nota(
     id_nota: int,
@@ -1344,6 +1936,7 @@ def obtener_resumen_mensual_pgp_por_nota(
     codempresa: str = Query("ALL"),
     agrupappal: str = Query("ALL"),
     codserv: str = Query(""),
+    servicio: str = Query(""),
     agrupador: str = Query("ALL"),
     dx1: str = Query(""),
     user=Depends(get_current_user),
@@ -1351,6 +1944,7 @@ def obtener_resumen_mensual_pgp_por_nota(
     anio_actual = date.today().year
     f_ini = fecha_inicio or f"{anio_actual}-01-01"
     f_fin = fecha_fin or f"{anio_actual}-12-31"
+    servicio_limpio = (servicio or "").strip()
 
     conn = get_connection()
     cur = conn.cursor()
@@ -1379,6 +1973,7 @@ def obtener_resumen_mensual_pgp_por_nota(
                 agrupappal,
                 codserv,
                 "resumen",
+                servicio=servicio_limpio,
             )
             cached = _pgp_cache_get("resumen", cache_key)
             if cached is not None:
@@ -1395,6 +1990,7 @@ def obtener_resumen_mensual_pgp_por_nota(
                 dx1,
                 agrupappal,
                 codserv,
+                servicio_limpio,
             )
             lista_agrupadores = list(mapa_cie10.get("agrupadores_ordenados", []))
             filas, pacientes_unicos = _pgp_resumen_sanitas(
@@ -1407,6 +2003,7 @@ def obtener_resumen_mensual_pgp_por_nota(
                 dx1,
                 agrupappal,
                 codserv,
+                servicio_limpio,
             )
             ranking_agrupappal = _pgp_ranking_agrupappal_sanitas(
                 cur,
@@ -1418,6 +2015,7 @@ def obtener_resumen_mensual_pgp_por_nota(
                 dx1,
                 agrupappal,
                 codserv,
+                servicio_limpio,
             )
             payload = {
                 "configurado": True,
@@ -1462,6 +2060,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
     codempresa: str = Query("ALL"),
     agrupappal: str = Query("ALL"),
     codserv: str = Query(""),
+    servicio: str = Query(""),
     agrupador: str = Query("ALL"),
     dx1: str = Query(""),
     orden_total: str = Query("default"),
@@ -1470,6 +2069,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
     anio_actual = date.today().year
     f_ini = fecha_inicio or f"{anio_actual}-01-01"
     f_fin = fecha_fin or f"{anio_actual}-12-31"
+    servicio_limpio = (servicio or "").strip()
     orden_limpio = _normalizar_orden_total_pgp(orden_total)
 
     conn = get_connection()
@@ -1498,6 +2098,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
                 codserv,
                 "detalle",
                 orden_limpio,
+                servicio_limpio,
             )
             cached = _pgp_cache_get("detalle", cache_key)
             if cached is not None:
@@ -1515,6 +2116,7 @@ def obtener_detalle_pacientes_pgp_por_nota(
                 agrupappal,
                 codserv,
                 orden_limpio,
+                servicio_limpio,
             )
             payload = {
                 "configurado": True,
@@ -1541,6 +2143,253 @@ def obtener_detalle_pacientes_pgp_por_nota(
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error consultando detalle de pacientes PGP: {str(e)}")
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/notas-tecnicas/{id_nota}/pgp-medicamentos-oncologicos")
+def obtener_medicamentos_oncologicos_pgp_por_nota(
+    id_nota: int,
+    fecha_inicio: Optional[str] = Query(None),
+    fecha_fin: Optional[str] = Query(None),
+    codempresa: str = Query("ALL"),
+    agrupappal: str = Query("ALL"),
+    codserv: str = Query(""),
+    servicio: str = Query(""),
+    agrupador: str = Query("ALL"),
+    dx1: str = Query(""),
+    user=Depends(get_current_user),
+):
+    anio_actual = date.today().year
+    f_ini = fecha_inicio or f"{anio_actual}-01-01"
+    f_fin = fecha_fin or f"{anio_actual}-12-31"
+    servicio_limpio = (servicio or "").strip()
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        eps_info = obtener_config_eps_nota(cur, id_nota)
+        vacio_payload = {
+            "configurado": False,
+            "contratante": eps_info.get("contratante"),
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            "total_medicamentos": 0,
+            "total_cantidad": 0,
+            "total_valor": 0,
+            "items": [],
+        }
+        if not eps_info["configurado"]:
+            return vacio_payload
+
+        if eps_info["eps_key"] != "SANITAS":
+            vacio_payload["configurado"] = False
+            return vacio_payload
+
+        cache_key = _pgp_cache_key(
+            id_nota,
+            f_ini,
+            f_fin,
+            codempresa,
+            agrupador,
+            dx1,
+            agrupappal,
+            codserv,
+            "med_onco",
+            servicio=servicio_limpio,
+        )
+        cached = _pgp_cache_get("med_onco", cache_key)
+        if cached is not None:
+            return cached
+
+        mapa_cie10 = obtener_mapa_cie10(cur)
+        items = _pgp_medicamentos_oncologicos_sanitas(
+            cur,
+            mapa_cie10,
+            f_ini,
+            f_fin,
+            codempresa,
+            agrupador,
+            dx1,
+            agrupappal,
+            codserv,
+            servicio_limpio,
+        )
+        total_cantidad = sum(i["cantidad_consumida"] for i in items)
+        total_valor = sum(i["valor_total"] for i in items)
+        payload = {
+            "configurado": True,
+            "contratante": eps_info["contratante"],
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            "total_medicamentos": len(items),
+            "total_cantidad": total_cantidad,
+            "total_valor": total_valor,
+            "items": items,
+        }
+        _pgp_cache_set("med_onco", cache_key, payload)
+        return payload
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error consultando medicamentos oncológicos PGP: {str(e)}",
+        )
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/notas-tecnicas/{id_nota}/pgp-medicos")
+def obtener_medicos_pgp_por_nota(
+    id_nota: int,
+    fecha_inicio: Optional[str] = Query(None),
+    fecha_fin: Optional[str] = Query(None),
+    codempresa: str = Query("ALL"),
+    agrupappal: str = Query("ALL"),
+    codserv: str = Query(""),
+    servicio: str = Query(""),
+    agrupador: str = Query("ALL"),
+    dx1: str = Query(""),
+    user=Depends(get_current_user),
+):
+    anio_actual = date.today().year
+    f_ini = fecha_inicio or f"{anio_actual}-01-01"
+    f_fin = fecha_fin or f"{anio_actual}-12-31"
+    servicio_limpio = (servicio or "").strip()
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        eps_info = obtener_config_eps_nota(cur, id_nota)
+        vacio_payload = {
+            "configurado": False,
+            "contratante": eps_info.get("contratante"),
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            "total_medicos": 0,
+            "total_atenciones": 0,
+            "total_valor": 0,
+            "items": [],
+        }
+        if not eps_info["configurado"]:
+            return vacio_payload
+
+        if eps_info["eps_key"] != "SANITAS":
+            vacio_payload["configurado"] = False
+            return vacio_payload
+
+        cache_key = _pgp_cache_key(
+            id_nota,
+            f_ini,
+            f_fin,
+            codempresa,
+            agrupador,
+            dx1,
+            agrupappal,
+            codserv,
+            "medicos_v1",
+            servicio=servicio_limpio,
+        )
+        cached = _pgp_cache_get("medicos_v1", cache_key)
+        if cached is not None:
+            return cached
+
+        mapa_cie10 = obtener_mapa_cie10(cur)
+        items = _pgp_medicos_sanitas(
+            cur,
+            mapa_cie10,
+            f_ini,
+            f_fin,
+            codempresa,
+            agrupador,
+            dx1,
+            agrupappal,
+            codserv,
+            servicio_limpio,
+        )
+        total_atenciones = sum(i["cantidad_atenciones"] for i in items)
+        total_valor = sum(i["valor_total"] for i in items)
+        payload = {
+            "configurado": True,
+            "contratante": eps_info["contratante"],
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            "total_medicos": len(items),
+            "total_atenciones": total_atenciones,
+            "total_valor": total_valor,
+            "items": items,
+        }
+        _pgp_cache_set("medicos_v1", cache_key, payload)
+        return payload
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"Error consultando médicos PGP: {str(e)}")
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/notas-tecnicas/{id_nota}/pgp-servicios-sugerencias")
+def sugerencias_servicios_pgp_por_nota(
+    id_nota: int,
+    q: str = Query(""),
+    fecha_inicio: Optional[str] = Query(None),
+    fecha_fin: Optional[str] = Query(None),
+    codempresa: str = Query("ALL"),
+    user=Depends(get_current_user),
+):
+    q_limpio = (q or "").strip()
+    if not q_limpio or len(q_limpio) < 2:
+        return {"items": []}
+
+    anio_actual = date.today().year
+    f_ini = fecha_inicio or f"{anio_actual}-01-01"
+    f_fin = fecha_fin or f"{anio_actual}-12-31"
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        eps_info = obtener_config_eps_nota(cur, id_nota)
+        if not eps_info["configurado"] or eps_info["eps_key"] != "SANITAS":
+            return {"items": []}
+
+        cache_key = _pgp_cache_key(
+            id_nota,
+            f_ini,
+            f_fin,
+            codempresa,
+            "ALL",
+            "",
+            "ALL",
+            "",
+            "sug_servicio_v1",
+            servicio=q_limpio.upper(),
+        )
+        cached = _pgp_cache_get("sug_servicio_v1", cache_key)
+        if cached is not None:
+            return cached
+
+        mapa_cie10 = obtener_mapa_cie10(cur)
+        items = _pgp_servicios_sugerencias_sanitas(
+            cur, mapa_cie10, f_ini, f_fin, codempresa, q_limpio
+        )
+        payload = {"items": items}
+        _pgp_cache_set("sug_servicio_v1", cache_key, payload)
+        return payload
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error consultando sugerencias de servicio PGP: {str(e)}",
+        )
     finally:
         cur.close()
         conn.close()
@@ -1636,6 +2485,258 @@ def _where_sql_comparativo_pgp(f_ini: str, f_fin: str, codempresa: str) -> tuple
 
 def _pgp_comparativo_cache_key(id_nota: int, f_ini: str, f_fin: str, codempresa: str) -> str:
     return f"comparativo_v2|{id_nota}|{f_ini}|{f_fin}|{codempresa}"
+
+
+def _pgp_comparativo_servicios_cache_key(id_nota: int, anio: int, codempresa: str) -> str:
+    return f"comparativo_servicios_v2|{id_nota}|{anio}|{codempresa}"
+
+
+def _techos_cups_desde_nota(nota: dict) -> dict[str, dict]:
+    poblacion = int(nota.get("poblacion") or 0)
+    acum: dict[str, dict] = {}
+    for agr in nota.get("agrupadores", []):
+        agr_nombre = str(agr.get("nombre_agrupador") or "").strip()
+        for det in agr.get("detalles", []):
+            if _es_estado_cotizaciones(det.get("estado_contratacion")):
+                continue
+            cod = str(det.get("codigo_cups") or "").strip().upper()
+            if not cod:
+                continue
+            frec_anual = float(det.get("frecuencia_anual") or 0)
+            cme = float(det.get("costo_medio_evento") or 0)
+            eventos_mes = (frec_anual * poblacion) / 12.0
+            techo_mes = eventos_mes * cme
+            if cod not in acum:
+                acum[cod] = {
+                    "codigo_cups": cod,
+                    "descripcion_nt": str(det.get("descripcion") or "").strip(),
+                    "agrupador_nt": agr_nombre,
+                    "frecuencia_pactada_mes": 0.0,
+                    "tarifa_unitaria_nt": cme,
+                    "techo_mensual_nt": 0.0,
+                }
+            else:
+                if len(str(det.get("descripcion") or "")) > len(acum[cod]["descripcion_nt"]):
+                    acum[cod]["descripcion_nt"] = str(det.get("descripcion") or "").strip()
+            acum[cod]["frecuencia_pactada_mes"] += eventos_mes
+            acum[cod]["techo_mensual_nt"] += techo_mes
+            if not acum[cod]["agrupador_nt"] and agr_nombre:
+                acum[cod]["agrupador_nt"] = agr_nombre
+    return acum
+
+
+def _estado_mes_comparativo_servicio(pactado: float, real: float) -> str:
+    if real <= 0:
+        return "SIN_CONSUMO"
+    if pactado <= 0:
+        return "CRITICA"
+    pct = (real / pactado) * 100.0
+    if pct > 100:
+        return "CRITICA"
+    if pct >= 85:
+        return "PREVENTIVA"
+    return "OK"
+
+
+def construir_comparativo_servicios_pgp(
+    techos_cups: dict[str, dict],
+    filas_ejec: list[tuple],
+    anio: int,
+) -> dict:
+    ejec_por_cups: dict[str, dict] = {}
+    servicio_tmpbi: dict[str, str] = {}
+
+    for codserv, servicio, mes_raw, cantidad, registros, pacientes, ejecutado in filas_ejec:
+        cod = str(codserv or "").strip().upper()
+        if not cod:
+            continue
+        if servicio:
+            prev = servicio_tmpbi.get(cod, "")
+            srv = str(servicio).strip()
+            if len(srv) > len(prev):
+                servicio_tmpbi[cod] = srv
+        try:
+            mes_int = int(mes_raw or 0)
+        except (TypeError, ValueError):
+            continue
+        if mes_int < 1 or mes_int > 12:
+            continue
+        mk = f"{mes_int:02d}"
+        if cod not in ejec_por_cups:
+            ejec_por_cups[cod] = {}
+        prev = ejec_por_cups[cod].get(
+            mk,
+            {"ejecutado": 0.0, "cantidad": 0.0, "pacientes": 0, "registros": 0},
+        )
+        ejec_por_cups[cod][mk] = {
+            "ejecutado": prev["ejecutado"] + float(ejecutado or 0),
+            "cantidad": prev["cantidad"] + float(cantidad or 0),
+            "pacientes": prev["pacientes"] + int(pacientes or 0),
+            "registros": prev["registros"] + int(registros or 0),
+        }
+
+    # Solo CUPS contratados en NT_DETALLE_CUPS (LEFT JOIN hacia tmpbi1; sin codserv huérfanos).
+    todas_claves = set(techos_cups.keys())
+    items: list[dict] = []
+    alertas: list[dict] = []
+    alerta_id = 0
+    meses_keys = [f"{m:02d}" for m in range(1, 13)]
+    totales_mes = {mk: {"pactado": 0.0, "ejecutado": 0.0, "cantidad_pactada": 0.0, "cantidad_real": 0.0} for mk in meses_keys}
+    totales_mes["ALL"] = {"pactado": 0.0, "ejecutado": 0.0, "cantidad_pactada": 0.0, "cantidad_real": 0.0}
+
+    techo_mensual_total = 0.0
+    ejecutado_anual_total = 0.0
+
+    for cod in sorted(
+        todas_claves,
+        key=lambda c: -(techos_cups.get(c, {}).get("techo_mensual_nt", 0)),
+    ):
+        nt = techos_cups[cod]
+        pactado_mensual = float(nt["techo_mensual_nt"])
+        frec_pactada = float(nt["frecuencia_pactada_mes"])
+        techo_mensual_total += pactado_mensual
+
+        meses: dict = {}
+        total_anual_ejecutado = 0.0
+        total_anual_cantidad = 0.0
+        srv_tmp = servicio_tmpbi.get(cod) or "Sin consumo registrado en tmpbi1"
+
+        for mk in meses_keys:
+            cell = (ejec_por_cups.get(cod) or {}).get(mk, {})
+            ejecutado = float(cell.get("ejecutado", 0))
+            cantidad = float(cell.get("cantidad", 0))
+            pacientes = int(cell.get("pacientes", 0))
+            total_anual_ejecutado += ejecutado
+            total_anual_cantidad += cantidad
+            diferencia = ejecutado - pactado_mensual
+            porcentaje = (
+                (ejecutado / pactado_mensual * 100.0)
+                if pactado_mensual > 0
+                else (100.0 if ejecutado > 0 else 0.0)
+            )
+            estado = _estado_mes_comparativo_servicio(pactado_mensual, ejecutado)
+            meses[mk] = {
+                "ejecutado": ejecutado,
+                "cantidad": cantidad,
+                "pacientes": pacientes,
+                "pactado": pactado_mensual,
+                "frecuencia_pactada": frec_pactada,
+                "diferencia": diferencia,
+                "porcentaje": round(porcentaje, 2),
+                "estado": estado,
+            }
+
+            totales_mes[mk]["pactado"] += pactado_mensual
+            totales_mes[mk]["ejecutado"] += ejecutado
+            totales_mes[mk]["cantidad_pactada"] += frec_pactada
+            totales_mes[mk]["cantidad_real"] += cantidad
+
+            if ejecutado <= 0:
+                continue
+
+            nombre_mes = _MES_NUM_COMPARATIVO.get(mk, mk)
+            if estado == "CRITICA" and pactado_mensual > 0:
+                alerta_id += 1
+                diff_abs = abs(diferencia)
+                alertas.append({
+                    "id": alerta_id,
+                    "severidad": "CRITICA",
+                    "mes": mk,
+                    "anio": anio,
+                    "nombre_mes": nombre_mes,
+                    "codigo_cups": cod,
+                    "descripcion_nt": nt["descripcion_nt"],
+                    "servicio_tmpbi1": srv_tmp,
+                    "agrupador_nt": nt["agrupador_nt"],
+                    "pactado": pactado_mensual,
+                    "real": ejecutado,
+                    "diferencia": diferencia,
+                    "porcentaje": round(porcentaje, 2),
+                    "cantidad_pactada": frec_pactada,
+                    "cantidad_real": cantidad,
+                    "excedente": diff_abs,
+                })
+            elif estado == "PREVENTIVA":
+                alerta_id += 1
+                alertas.append({
+                    "id": alerta_id,
+                    "severidad": "PREVENTIVA",
+                    "mes": mk,
+                    "anio": anio,
+                    "nombre_mes": nombre_mes,
+                    "codigo_cups": cod,
+                    "descripcion_nt": nt["descripcion_nt"],
+                    "servicio_tmpbi1": srv_tmp,
+                    "agrupador_nt": nt["agrupador_nt"],
+                    "pactado": pactado_mensual,
+                    "real": ejecutado,
+                    "diferencia": diferencia,
+                    "porcentaje": round(porcentaje, 2),
+                    "cantidad_pactada": frec_pactada,
+                    "cantidad_real": cantidad,
+                    "excedente": abs(diferencia),
+                })
+            if frec_pactada > 0 and cantidad > frec_pactada:
+                alerta_id += 1
+                alertas.append({
+                    "id": alerta_id,
+                    "severidad": "FRECUENCIA",
+                    "mes": mk,
+                    "anio": anio,
+                    "nombre_mes": nombre_mes,
+                    "codigo_cups": cod,
+                    "descripcion_nt": nt["descripcion_nt"],
+                    "servicio_tmpbi1": srv_tmp,
+                    "agrupador_nt": nt["agrupador_nt"],
+                    "pactado": frec_pactada,
+                    "real": cantidad,
+                    "diferencia": cantidad - frec_pactada,
+                    "porcentaje": round((cantidad / frec_pactada) * 100, 2),
+                    "cantidad_pactada": frec_pactada,
+                    "cantidad_real": cantidad,
+                    "excedente": abs(cantidad - frec_pactada),
+                })
+
+        ejecutado_anual_total += total_anual_ejecutado
+        totales_mes["ALL"]["pactado"] += pactado_mensual * 12
+        totales_mes["ALL"]["ejecutado"] += total_anual_ejecutado
+        totales_mes["ALL"]["cantidad_pactada"] += frec_pactada * 12
+        totales_mes["ALL"]["cantidad_real"] += total_anual_cantidad
+
+        items.append({
+            "codigo_cups": cod,
+            "descripcion_nt": nt["descripcion_nt"],
+            "servicio_tmpbi1": srv_tmp,
+            "agrupador_nt": nt["agrupador_nt"],
+            "frecuencia_pactada_mes": round(frec_pactada, 4),
+            "tarifa_unitaria_nt": float(nt["tarifa_unitaria_nt"]),
+            "techo_mensual_nt": pactado_mensual,
+            "total_anual_pactado": pactado_mensual * 12,
+            "total_anual_ejecutado": total_anual_ejecutado,
+            "meses": meses,
+        })
+
+    items.sort(key=lambda x: x["total_anual_ejecutado"], reverse=True)
+    alertas.sort(key=lambda a: (-(a.get("excedente") or 0), a.get("mes") or ""))
+
+    techo_anual_total = techo_mensual_total * 12
+    agrupadores_nt = sorted({i["agrupador_nt"] for i in items if i.get("agrupador_nt")})
+
+    return {
+        "anio": anio,
+        "agrupadores_nt": agrupadores_nt,
+        "resumen_anual": {
+            "techo_mensual_total": techo_mensual_total,
+            "techo_anual_total": techo_anual_total,
+            "ejecutado_anual_total": ejecutado_anual_total,
+            "desviacion_anual": ejecutado_anual_total - techo_anual_total,
+            "total_alertas_criticas": sum(1 for a in alertas if a["severidad"] == "CRITICA"),
+            "total_alertas_preventivas": sum(1 for a in alertas if a["severidad"] == "PREVENTIVA"),
+        },
+        "totales_mes": totales_mes,
+        "items": items,
+        "alertas": alertas,
+    }
 
 
 def _estado_mes_comparativo(pactado: float, real: float) -> str:
@@ -1872,25 +2973,30 @@ def obtener_comparativo_pgp_por_nota(
 
         nota = obtener_nota_completa(id_nota)
         where_sql, params = _where_sql_comparativo_pgp(f_ini, f_fin, codempresa)
-        _configurar_cursor_pgp(cur)
-        cur.execute(
-            f"""
-            SELECT
-                COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL') AS agrupappal,
-                TO_CHAR(t.fecha, 'YYYY-MM') AS periodo_mes,
-                SUM(NVL(t.total, 0)) AS total_real,
-                COUNT(DISTINCT t.identificacion) AS pacientes_unicos,
-                COUNT(*) AS registros
-            FROM tmpbi1 t
-            WHERE {where_sql}
-            GROUP BY
-                COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL'),
-                TO_CHAR(t.fecha, 'YYYY-MM')
-            ORDER BY 1, 2
-            """,
-            params,
-        )
-        filas = cur.fetchall()
+        mapa = obtener_mapa_cie10(cur)
+        store = get_pgp_ram_store()
+        if _pgp_ensure_ram(cur, mapa, f_ini, f_fin):
+            filas = store.query_comparativo_filas(f_ini, f_fin, codempresa)
+        else:
+            _configurar_cursor_pgp(cur)
+            cur.execute(
+                f"""
+                SELECT /*+ PARALLEL(t, 4) */
+                    COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL') AS agrupappal,
+                    TO_CHAR(t.fecha, 'YYYY-MM') AS periodo_mes,
+                    SUM(NVL(t.total, 0)) AS total_real,
+                    COUNT(DISTINCT t.identificacion) AS pacientes_unicos,
+                    COUNT(*) AS registros
+                FROM tmpbi1 t
+                WHERE {where_sql}
+                GROUP BY
+                    COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL'),
+                    TO_CHAR(t.fecha, 'YYYY-MM')
+                ORDER BY 1, 2
+                """,
+                params,
+            )
+            filas = cur.fetchall()
         comparativo = construir_comparativo_pgp(nota, filas, anio)
         payload = {
             "configurado": True,
@@ -1906,6 +3012,102 @@ def obtener_comparativo_pgp_por_nota(
     except Exception as e:
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error generando comparativo PGP: {str(e)}")
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/notas-tecnicas/{id_nota}/pgp-comparativo-servicios")
+def obtener_comparativo_servicios_pgp_por_nota(
+    id_nota: int,
+    anio: int = Query(2026),
+    codempresa: str = Query("ALL"),
+    user=Depends(get_current_user),
+):
+    f_ini = f"{anio}-01-01"
+    f_fin = f"{anio}-12-31"
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        eps_info = obtener_config_eps_nota(cur, id_nota)
+        vacio_base = {
+            "configurado": False,
+            "contratante": eps_info.get("contratante"),
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            "anio": anio,
+            "agrupadores_nt": [],
+            "resumen_anual": {
+                "techo_mensual_total": 0,
+                "techo_anual_total": 0,
+                "ejecutado_anual_total": 0,
+                "desviacion_anual": 0,
+                "total_alertas_criticas": 0,
+                "total_alertas_preventivas": 0,
+            },
+            "totales_mes": {},
+            "items": [],
+            "alertas": [],
+        }
+        if not eps_info["configurado"] or eps_info["eps_key"] != "SANITAS":
+            return vacio_base
+
+        cache_key = _pgp_comparativo_servicios_cache_key(id_nota, anio, codempresa)
+        cached = _pgp_cache_get("comparativo_servicios_v2", cache_key)
+        if cached is not None:
+            return cached
+
+        nota = obtener_nota_completa(id_nota)
+        techos = _techos_cups_desde_nota(nota)
+        where_sql, params = _where_sql_comparativo_pgp(f_ini, f_fin, codempresa)
+        col_cant = _resolver_col_cant_tmpbi1(cur)
+        col_pac = _resolver_col_paciente_tmpbi1(cur)
+        cantidad_sql = f"SUM(NVL(t.{col_cant}, 1))" if col_cant else "COUNT(*)"
+
+        mapa = obtener_mapa_cie10(cur)
+        store = get_pgp_ram_store()
+        if _pgp_ensure_ram(cur, mapa, f_ini, f_fin):
+            filas = store.query_comparativo_servicios_filas(f_ini, f_fin, codempresa, col_cant)
+        else:
+            _configurar_cursor_pgp(cur)
+            cur.execute(
+                f"""
+                SELECT /*+ PARALLEL(t, 4) */
+                    UPPER(TRIM(t.codserv)) AS codserv,
+                    MAX(UPPER(TRIM(t.servicio))) AS servicio,
+                    EXTRACT(MONTH FROM t.fecha) AS mes_num,
+                    {cantidad_sql} AS cantidad_real,
+                    COUNT(*) AS registros_real,
+                    COUNT(DISTINCT TRIM(t.{col_pac})) AS pacientes_unicos,
+                    SUM(NVL(t.total, 0)) AS ejecutado_real
+                FROM tmpbi1 t
+                WHERE {where_sql}
+                  AND TRIM(t.codserv) IS NOT NULL
+                GROUP BY UPPER(TRIM(t.codserv)), EXTRACT(MONTH FROM t.fecha)
+                ORDER BY 1, 3
+                """,
+                params,
+            )
+            filas = cur.fetchall()
+        comparativo = construir_comparativo_servicios_pgp(techos, filas, anio)
+        payload = {
+            "configurado": True,
+            "contratante": eps_info["contratante"],
+            "fecha_inicio": f_ini,
+            "fecha_fin": f_fin,
+            **comparativo,
+        }
+        _pgp_cache_set("comparativo_servicios_v2", cache_key, payload)
+        return payload
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error generando comparativo por servicios PGP: {str(e)}",
+        )
     finally:
         cur.close()
         conn.close()
