@@ -712,6 +712,9 @@ export default function App() {
   const dropdownCompEmpresaRef = useRef(null);
   const [dropdownCompEstadoOpen, setDropdownCompEstadoOpen] = useState(false);
   const dropdownCompEstadoRef = useRef(null);
+  const [dropdownCompAgrupadorOpen, setDropdownCompAgrupadorOpen] = useState(false);
+  const [busquedaCompAgrupador, setBusquedaCompAgrupador] = useState("");
+  const dropdownCompAgrupadorRef = useRef(null);
   const [subVistaComparativo, setSubVistaComparativo] = useState("DETALLE");
   const [mostrarKpisComparativo, setMostrarKpisComparativo] = useState(false);
   const [mostrarGraficaComparativo, setMostrarGraficaComparativo] = useState(false);
@@ -738,6 +741,33 @@ export default function App() {
   const [subVistaComparativoServicios, setSubVistaComparativoServicios] = useState("DETALLE");
   const [mostrarGraficaCompServ, setMostrarGraficaCompServ] = useState(false);
   const compSrvMesAutoRef = useRef(false);
+  const [divisionMensual, setDivisionMensual] = useState(null);
+  const [cargandoDivisionMensual, setCargandoDivisionMensual] = useState(false);
+  const [divAnio, setDivAnio] = useState(() => new Date().getFullYear());
+  const [divMes, setDivMes] = useState(() => new Date().getMonth() + 1);
+  const [divEmpresa, setDivEmpresa] = useState("ALL");
+  const [divAgrupador, setDivAgrupador] = useState("ALL");
+  const [divServicio, setDivServicio] = useState("ALL");
+  const [divCupsInput, setDivCupsInput] = useState("");
+  const [divCupsDebounced, setDivCupsDebounced] = useState("");
+  const [divVinculoOrigen, setDivVinculoOrigen] = useState(null);
+  const [subVistaDivision, setSubVistaDivision] = useState("AGRUPADOR");
+  const [mostrarTarjetasDivision, setMostrarTarjetasDivision] = useState(false);
+  const [escalaMatrizDivision, setEscalaMatrizDivision] = useState("MENSUAL");
+  const [paginaDivisionServicios, setPaginaDivisionServicios] = useState(1);
+  const [ordenDivisionServicios, setOrdenDivisionServicios] = useState({ col: null, dir: "desc" });
+  const [dropdownDivMesOpen, setDropdownDivMesOpen] = useState(false);
+  const [busquedaDivMes, setBusquedaDivMes] = useState("");
+  const dropdownDivMesRef = useRef(null);
+  const [dropdownDivEmpresaOpen, setDropdownDivEmpresaOpen] = useState(false);
+  const dropdownDivEmpresaRef = useRef(null);
+  const [dropdownDivAgrupadorOpen, setDropdownDivAgrupadorOpen] = useState(false);
+  const [busquedaDivAgrupador, setBusquedaDivAgrupador] = useState("");
+  const dropdownDivAgrupadorRef = useRef(null);
+  const [dropdownDivServicioOpen, setDropdownDivServicioOpen] = useState(false);
+  const [busquedaDivServicio, setBusquedaDivServicio] = useState("");
+  const dropdownDivServicioRef = useRef(null);
+  const divCupsDebounceRef = useRef(null);
   const [paginaCompServicios, setPaginaCompServicios] = useState(1);
   const [listaUsuariosIntranet, setListaUsuariosIntranet] = useState([]);
   const [cargandoUsuariosIntranet, setCargandoUsuariosIntranet] = useState(false);
@@ -1383,6 +1413,7 @@ export default function App() {
         `${API_URL}/notas-tecnicas/${idNota}/pgp-medicos?${base.toString()}`,
         `${API_URL}/notas-tecnicas/${idNota}/pgp-comparativo?anio=${anio}&codempresa=ALL`,
         `${API_URL}/notas-tecnicas/${idNota}/pgp-comparativo-servicios?anio=${anio}&codempresa=ALL`,
+        `${API_URL}/notas-tecnicas/${idNota}/division-mensual?anio=${anio}&mes=1&empresa=TODAS`,
       ];
       const paramsDetalle = buildParamsDetallePgp(
         {
@@ -1755,6 +1786,52 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vistaActiva, nota?.id_nota, compSrvAnio, compSrvCodEmpresa]);
 
+  const cargarDivisionMensual = async (
+    idNota = nota?.id_nota,
+    anio = divAnio,
+    mes = divMes,
+    codEmp = divEmpresa
+  ) => {
+    if (!idNota) return;
+    const empresaParam = codEmp === "ALL" ? "TODAS" : codEmp;
+    const params = new URLSearchParams({
+      anio: String(anio),
+      mes: String(mes),
+      empresa: empresaParam,
+    });
+    setCargandoDivisionMensual(true);
+    try {
+      const res = await fetch(`${API_URL}/notas-tecnicas/${idNota}/division-mensual?${params}`, {
+        headers: authHeaders,
+      });
+      if (!res.ok) throw new Error("Error cargando división mensual");
+      const data = await res.json();
+      setDivisionMensual(data);
+    } catch (err) {
+      console.error("Error división mensual:", err);
+      setDivisionMensual(null);
+    } finally {
+      setCargandoDivisionMensual(false);
+    }
+  };
+
+  useEffect(() => {
+    if (token && vistaActiva === "DIVISION_MENSUAL_DIA" && nota?.id_nota) {
+      cargarDivisionMensual(nota.id_nota, divAnio, divMes, divEmpresa);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vistaActiva, nota?.id_nota, divAnio, divEmpresa]);
+
+  useEffect(() => {
+    if (divCupsDebounceRef.current) clearTimeout(divCupsDebounceRef.current);
+    divCupsDebounceRef.current = setTimeout(() => {
+      setDivCupsDebounced(divCupsInput);
+    }, 250);
+    return () => {
+      if (divCupsDebounceRef.current) clearTimeout(divCupsDebounceRef.current);
+    };
+  }, [divCupsInput]);
+
   const auditarPacientesDesdeComparativo = (alerta) => {
     if (!nota?.id_nota || !alerta) return;
     setDrawerAlertasOpen(false);
@@ -1956,6 +2033,9 @@ export default function App() {
       if (dropdownCompEstadoRef.current && !dropdownCompEstadoRef.current.contains(event.target)) {
         setDropdownCompEstadoOpen(false);
       }
+      if (dropdownCompAgrupadorRef.current && !dropdownCompAgrupadorRef.current.contains(event.target)) {
+        setDropdownCompAgrupadorOpen(false);
+      }
       if (dropdownCompSrvMesRef.current && !dropdownCompSrvMesRef.current.contains(event.target)) {
         setDropdownCompSrvMesOpen(false);
       }
@@ -1964,6 +2044,18 @@ export default function App() {
       }
       if (dropdownCompSrvEstadoRef.current && !dropdownCompSrvEstadoRef.current.contains(event.target)) {
         setDropdownCompSrvEstadoOpen(false);
+      }
+      if (dropdownDivMesRef.current && !dropdownDivMesRef.current.contains(event.target)) {
+        setDropdownDivMesOpen(false);
+      }
+      if (dropdownDivEmpresaRef.current && !dropdownDivEmpresaRef.current.contains(event.target)) {
+        setDropdownDivEmpresaOpen(false);
+      }
+      if (dropdownDivAgrupadorRef.current && !dropdownDivAgrupadorRef.current.contains(event.target)) {
+        setDropdownDivAgrupadorOpen(false);
+      }
+      if (dropdownDivServicioRef.current && !dropdownDivServicioRef.current.contains(event.target)) {
+        setDropdownDivServicioOpen(false);
       }
       if (menuGuiaRef.current && !menuGuiaRef.current.contains(event.target)) {
         setMenuGuiaOpen(false);
@@ -1974,11 +2066,19 @@ export default function App() {
         setDropdownCompMesOpen(false);
         setDropdownCompEmpresaOpen(false);
         setDropdownCompEstadoOpen(false);
+        setDropdownCompAgrupadorOpen(false);
+        setBusquedaCompAgrupador("");
         setDropdownCompSrvMesOpen(false);
         setDropdownCompSrvEmpresaOpen(false);
         setDropdownCompSrvEstadoOpen(false);
         setDropdownServicioOpen(false);
         setBusquedaServicioPgp("");
+        setDropdownDivMesOpen(false);
+        setDropdownDivEmpresaOpen(false);
+        setDropdownDivAgrupadorOpen(false);
+        setBusquedaDivAgrupador("");
+        setDropdownDivServicioOpen(false);
+        setBusquedaDivServicio("");
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -2695,14 +2795,12 @@ export default function App() {
     };
   };
 
-  const itemsComparativoVisibles = useMemo(() => {
+  const nombreAgrupadorItemComparativo = (item) =>
+    String(item.agrupador_nt || item.agrupador || item.agrupador_tmpbi1 || "").trim();
+
+  const itemsComparativoSinFiltroAgrupador = useMemo(() => {
     const items = comparativoPgp?.comparativo_items || [];
-    const q = compBusqueda.trim().toLowerCase();
     return items.filter((item) => {
-      if (q) {
-        const blob = `${item.agrupador_nt} ${item.agrupappal_bd} ${item.clave}`.toLowerCase();
-        if (!blob.includes(q)) return false;
-      }
       const { pactado, ejecutado } = calcCompValoresItem(item);
       const porcentaje = pactado > 0 ? (ejecutado / pactado) * 100 : ejecutado > 0 ? 100 : 0;
       if (compFiltroEstado === "SOBRECOSTO" && porcentaje <= 100) return false;
@@ -2711,7 +2809,32 @@ export default function App() {
       return true;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [comparativoPgp, compBusqueda, compFiltroEstado, compMesFiltro]);
+  }, [comparativoPgp, compFiltroEstado, compMesFiltro]);
+
+  const listaAgrupadoresComparativo = useMemo(() => {
+    const setAgrupadores = new Set();
+    itemsComparativoSinFiltroAgrupador.forEach((item) => {
+      const nombre = nombreAgrupadorItemComparativo(item);
+      if (nombre) setAgrupadores.add(nombre);
+    });
+    return Array.from(setAgrupadores).sort((a, b) => a.localeCompare(b, "es"));
+  }, [itemsComparativoSinFiltroAgrupador]);
+
+  const agrupadoresComparativoFiltrados = useMemo(() => {
+    const q = normalizarTextoBusquedaPgp(busquedaCompAgrupador.trim());
+    if (!q) return listaAgrupadoresComparativo;
+    return listaAgrupadoresComparativo.filter((nombre) =>
+      normalizarTextoBusquedaPgp(nombre).includes(q)
+    );
+  }, [listaAgrupadoresComparativo, busquedaCompAgrupador]);
+
+  const itemsComparativoVisibles = useMemo(() => {
+    const agrupadorSel = compBusqueda.trim();
+    return itemsComparativoSinFiltroAgrupador.filter((item) => {
+      if (agrupadorSel && nombreAgrupadorItemComparativo(item) !== agrupadorSel) return false;
+      return true;
+    });
+  }, [itemsComparativoSinFiltroAgrupador, compBusqueda]);
 
   const datosGraficaComparativo = useMemo(
     () =>
@@ -2885,6 +3008,223 @@ export default function App() {
       serviciosPaginados,
     };
   }, [serviciosComparativoFiltrados, paginaCompServicios]);
+
+  const opcionesDivMes = useMemo(
+    () =>
+      MESES_PGP_LABELS.map((nombre, i) => {
+        const num = i + 1;
+        const dias = new Date(divAnio, num, 0).getDate();
+        return { value: num, nombre, dias, label: `${nombre} · ${dias}d` };
+      }),
+    [divAnio]
+  );
+
+  const opcionesDivMesFiltradas = useMemo(() => {
+    const q = normalizarTextoBusquedaPgp(busquedaDivMes.trim());
+    if (!q) return opcionesDivMes;
+    return opcionesDivMes.filter((o) => normalizarTextoBusquedaPgp(o.label).includes(q));
+  }, [opcionesDivMes, busquedaDivMes]);
+
+  const enriquecerFilaDivision = useCallback(
+    (row, usarMes = divMes) => {
+      const mk = String(usarMes);
+      const mc = row.meses?.[mk] || {};
+      const dias = mc.dias_mes || new Date(divAnio, usarMes, 0).getDate();
+      const techo = Number(row.techo_mensual) || 0;
+      const ej = Number(mc.ejecutado_real ?? row.ejecutado_real) || 0;
+      return {
+        ...row,
+        techo_mensual: techo,
+        ejecutado_real: ej,
+        cupo_quincenal: techo / 2,
+        cupo_semanal: techo / 4,
+        cupo_diario: dias > 0 ? techo / dias : 0,
+        dias_mes: dias,
+      };
+    },
+    [divAnio, divMes]
+  );
+
+  const agrupadoresDivisionBase = useMemo(() => {
+    const base = Array.isArray(divisionMensual?.agrupadores) ? divisionMensual.agrupadores : [];
+    return base.map((r) => enriquecerFilaDivision(r));
+  }, [divisionMensual, enriquecerFilaDivision]);
+
+  const serviciosDivisionBase = useMemo(() => {
+    const base = Array.isArray(divisionMensual?.servicios) ? divisionMensual.servicios : [];
+    return base.map((r) => enriquecerFilaDivision(r));
+  }, [divisionMensual, enriquecerFilaDivision]);
+
+  const listaAgrupadoresDivision = useMemo(() => {
+    const s = new Set(agrupadoresDivisionBase.map((r) => r.agrupador).filter(Boolean));
+    return Array.from(s).sort((a, b) => a.localeCompare(b, "es"));
+  }, [agrupadoresDivisionBase]);
+
+  const listaServiciosDivision = useMemo(() => {
+    const s = new Set();
+    serviciosDivisionBase.forEach((r) => {
+      const lbl = r.servicio_nt || r.servicio_tmpbi1;
+      if (lbl) s.add(lbl);
+    });
+    return Array.from(s).sort((a, b) => a.localeCompare(b, "es"));
+  }, [serviciosDivisionBase]);
+
+  const opcionesDivAgrupadorFiltradas = useMemo(() => {
+    const q = normalizarTextoBusquedaPgp(busquedaDivAgrupador.trim());
+    if (!q) return listaAgrupadoresDivision;
+    return listaAgrupadoresDivision.filter((n) => normalizarTextoBusquedaPgp(n).includes(q));
+  }, [listaAgrupadoresDivision, busquedaDivAgrupador]);
+
+  const opcionesDivServicioFiltradas = useMemo(() => {
+    const q = normalizarTextoBusquedaPgp(busquedaDivServicio.trim());
+    if (!q) return listaServiciosDivision;
+    return listaServiciosDivision.filter((n) => normalizarTextoBusquedaPgp(n).includes(q));
+  }, [listaServiciosDivision, busquedaDivServicio]);
+
+  const agrupadoresDivisionFiltrados = useMemo(() => {
+    return agrupadoresDivisionBase.filter((row) => {
+      if (divAgrupador !== "ALL" && row.agrupador !== divAgrupador) return false;
+      return true;
+    });
+  }, [agrupadoresDivisionBase, divAgrupador]);
+
+  const serviciosDivisionFiltrados = useMemo(() => {
+    let rows = serviciosDivisionBase.filter((row) => {
+      if (divServicio !== "ALL") {
+        const lbl = row.servicio_nt || row.servicio_tmpbi1 || "";
+        if (lbl !== divServicio) return false;
+      }
+      const q = divCupsDebounced.trim().toUpperCase();
+      if (q && !String(row.codigo_cups || "").toUpperCase().includes(q)) return false;
+      return true;
+    });
+    const { col, dir } = ordenDivisionServicios;
+    if (col) {
+      rows = [...rows].sort((a, b) => {
+        const av = Number(a[col]) || 0;
+        const bv = Number(b[col]) || 0;
+        return dir === "asc" ? av - bv : bv - av;
+      });
+    }
+    return rows;
+  }, [serviciosDivisionBase, divServicio, divCupsDebounced, ordenDivisionServicios]);
+
+  const filasKpiDivisionActivas = useMemo(() => {
+    if (subVistaDivision === "SERVICIOS") return serviciosDivisionFiltrados;
+    return agrupadoresDivisionFiltrados;
+  }, [subVistaDivision, serviciosDivisionFiltrados, agrupadoresDivisionFiltrados]);
+
+  const totalesKpiDivision = useMemo(() => {
+    const techo = filasKpiDivisionActivas.reduce((a, r) => a + (Number(r.techo_mensual) || 0), 0);
+    const ejecutado = filasKpiDivisionActivas.reduce((a, r) => a + (Number(r.ejecutado_real) || 0), 0);
+    const dias =
+      filasKpiDivisionActivas[0]?.dias_mes || new Date(divAnio, divMes, 0).getDate();
+    return {
+      techo,
+      quincenal: techo / 2,
+      semanal: techo / 4,
+      diario: dias > 0 ? techo / dias : 0,
+      ejecutado,
+      dias,
+    };
+  }, [filasKpiDivisionActivas, divAnio, divMes]);
+
+  const divisionPaginacionServicios = useMemo(() => {
+    const total = serviciosDivisionFiltrados.length;
+    const totalPaginas = Math.max(1, Math.ceil(total / ITEMS_POR_PAGINA_SERVICIOS));
+    const pagina = Math.min(paginaDivisionServicios, totalPaginas);
+    const inicio = (pagina - 1) * ITEMS_POR_PAGINA_SERVICIOS;
+    return {
+      total,
+      totalPaginas,
+      pagina,
+      inicio,
+      fin: Math.min(inicio + ITEMS_POR_PAGINA_SERVICIOS, total),
+      filas: serviciosDivisionFiltrados.slice(inicio, inicio + ITEMS_POR_PAGINA_SERVICIOS),
+    };
+  }, [serviciosDivisionFiltrados, paginaDivisionServicios]);
+
+  useEffect(() => {
+    setPaginaDivisionServicios(1);
+  }, [
+    divAnio,
+    divMes,
+    divEmpresa,
+    divAgrupador,
+    divServicio,
+    divCupsDebounced,
+    subVistaDivision,
+    ordenDivisionServicios,
+  ]);
+
+  useEffect(() => {
+    if (
+      vistaActiva !== "DIVISION_MENSUAL_DIA" ||
+      subVistaDivision !== "SERVICIOS" ||
+      divVinculoOrigen === "servicio" ||
+      !divCupsDebounced.trim()
+    ) {
+      return;
+    }
+    const q = divCupsDebounced.trim().toUpperCase();
+    const match = serviciosDivisionBase.find((s) => String(s.codigo_cups || "").toUpperCase() === q);
+    if (match) {
+      const lbl = match.servicio_nt || match.servicio_tmpbi1;
+      if (lbl && divServicio !== lbl) {
+        setDivServicio(lbl);
+        setDivVinculoOrigen("cups");
+      }
+    }
+  }, [
+    divCupsDebounced,
+    serviciosDivisionBase,
+    divVinculoOrigen,
+    divServicio,
+    vistaActiva,
+    subVistaDivision,
+  ]);
+
+  const cerrarDropdownsDivision = useCallback(() => {
+    setDropdownDivMesOpen(false);
+    setDropdownDivEmpresaOpen(false);
+    setDropdownDivAgrupadorOpen(false);
+    setDropdownDivServicioOpen(false);
+    setBusquedaDivMes("");
+    setBusquedaDivAgrupador("");
+    setBusquedaDivServicio("");
+  }, []);
+
+  const cambiarSubVistaDivision = useCallback(
+    (id) => {
+      cerrarDropdownsDivision();
+      setSubVistaDivision(id);
+    },
+    [cerrarDropdownsDivision]
+  );
+
+  const hayFiltrosDivisionVisibles = useMemo(() => {
+    if (subVistaDivision === "SERVICIOS") {
+      return (
+        divEmpresa !== "ALL" ||
+        divServicio !== "ALL" ||
+        Boolean(divCupsDebounced.trim())
+      );
+    }
+    return divEmpresa !== "ALL" || divAgrupador !== "ALL";
+  }, [subVistaDivision, divEmpresa, divAgrupador, divServicio, divCupsDebounced]);
+
+  const limpiarFiltrosDivision = () => {
+    if (subVistaDivision === "SERVICIOS") {
+      setDivEmpresa("ALL");
+      setDivServicio("ALL");
+      setDivCupsInput("");
+      setDivCupsDebounced("");
+      setDivVinculoOrigen(null);
+      return;
+    }
+    setDivEmpresa("ALL");
+    setDivAgrupador("ALL");
+  };
 
   const datosGraficaCompServ = useMemo(() => {
     return [...serviciosComparativoFiltrados]
@@ -3423,6 +3763,761 @@ export default function App() {
               </div>
             </div>
           </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderVistaDivisionMensualDia = () => {
+    const fmtDiv = (n) => `$ ${Math.round(Number(n) || 0).toLocaleString("es-CO")}`;
+    const estadoDivisionFila = (techo, ejecutado) => {
+      if (!techo || techo <= 0) return "SIN_TECHO";
+      if (ejecutado > techo) return "EXCEDIDO";
+      return "EN_RITMO";
+    };
+    const ritmoDivision = (techo, ejecutado, cupoSemanal) => {
+      const pctMes = techo > 0 ? (ejecutado / techo) * 100 : ejecutado > 0 ? 100 : 0;
+      const semanas = cupoSemanal > 0 ? ejecutado / cupoSemanal : 0;
+      return { pctMes, semanas };
+    };
+    const badgeEstadoDivision = (estado) => {
+      if (estado === "EXCEDIDO") {
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FCE7EF] text-[#D81B60] border border-[#F2C6D4]">
+            EXCEDIDO
+          </span>
+        );
+      }
+      if (estado === "EN_RITMO") {
+        return (
+          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+            EN RITMO
+          </span>
+        );
+      }
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+          SIN TECHO
+        </span>
+      );
+    };
+    const celdaRitmoDivision = (row) => {
+      const { pctMes, semanas } = ritmoDivision(row.techo_mensual, row.ejecutado_real, row.cupo_semanal);
+      const pctBar = Math.min(pctMes, 100);
+      const semTxt = semanas.toLocaleString("es-CO", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+      return (
+        <div className="min-w-[120px] space-y-1">
+          <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div
+              className={`h-full rounded-full ${pctMes > 100 ? "bg-[#D81B60]" : "bg-[#1B2A59]"}`}
+              style={{ width: `${pctBar}%` }}
+            />
+          </div>
+          <p className="text-[10px] text-slate-600 font-medium">
+            {semTxt} / 4 sem · {pctMes.toLocaleString("es-CO", { maximumFractionDigits: 0 })}%
+          </p>
+        </div>
+      );
+    };
+    const subtituloEscalaMatriz = {
+      MENSUAL: "Techo pactado vs. ejecutado real mensual (100%)",
+      QUINCENAL: "Cupo quincenal (÷ 2) vs. promedio ejecutado quincenal (÷ 2)",
+      SEMANAL: "Cupo semanal (÷ 4) vs. promedio ejecutado semanal (÷ 4)",
+      DIARIO: "Cupo diario vs. promedio ejecutado diario (÷ días exactos de cada mes)",
+    };
+
+    const valoresCeldaMatriz = (datosMes, mesNumero, techoFallback = 0) => {
+      const diasMesCelda =
+        datosMes?.dias_mes || new Date(Number(divAnio) || 2026, mesNumero, 0).getDate();
+      const divisorEscala =
+        escalaMatrizDivision === "QUINCENAL"
+          ? 2
+          : escalaMatrizDivision === "SEMANAL"
+            ? 4
+            : escalaMatrizDivision === "DIARIO"
+              ? Math.max(Number(diasMesCelda) || 1, 1)
+              : 1;
+      const techoCelda = (Number(datosMes?.techo_mensual ?? techoFallback) || 0) / divisorEscala;
+      const ejecutadoCelda = (Number(datosMes?.ejecutado_real) || 0) / divisorEscala;
+      const excedeTecho = ejecutadoCelda > techoCelda && ejecutadoCelda > 0;
+      return { techoCelda, ejecutadoCelda, excedeTecho };
+    };
+
+    const totalesMatrizPorMes = MESES_GRAFICA.map((_, idx) => {
+      const numMes = idx + 1;
+      return agrupadoresDivisionFiltrados.reduce(
+        (acc, row) => {
+          const mc = row.meses?.[String(numMes)] || {};
+          const { techoCelda, ejecutadoCelda } = valoresCeldaMatriz(mc, numMes, row.techo_mensual);
+          acc.techo += techoCelda;
+          acc.ejecutado += ejecutadoCelda;
+          return acc;
+        },
+        { techo: 0, ejecutado: 0 }
+      );
+    }).map((t) => ({
+      ...t,
+      excedeTecho: t.ejecutado > t.techo && t.ejecutado > 0,
+    }));
+    const alternarOrdenDivisionCol = (col) => {
+      setOrdenDivisionServicios((prev) => {
+        if (prev.col !== col) return { col, dir: "desc" };
+        return { col, dir: prev.dir === "desc" ? "asc" : "desc" };
+      });
+    };
+    const claseDisparadorDiv = (abierto) =>
+      `w-full h-[38px] box-border px-3 bg-white border rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+        abierto ? "border-[#D81B60] ring-2 ring-[#D81B60]/15" : "border-slate-200"
+      }`;
+
+    if (divisionMensual?.configurado === false) {
+      return (
+        <div className="bg-white border border-[#F2C6D4] rounded-xl p-8 text-center text-sm text-slate-600">
+          División Mensual / Día disponible cuando el contrato tenga consulta tmpbi1 configurada (p. ej. Sanitas).
+        </div>
+      );
+    }
+
+    const mesSel = opcionesDivMes.find((m) => m.value === divMes);
+    const nombreMesActivo = mesSel?.nombre || MESES_PGP_LABELS[divMes - 1] || "";
+    const diasActivo = mesSel?.dias || new Date(divAnio, divMes, 0).getDate();
+    const pillContexto = `${nombreMesActivo} ${divAnio} · ${diasActivo} días calendario · 4 semanas · 2 quincenas`;
+    const { techo, quincenal, semanal, diario, ejecutado, dias } = totalesKpiDivision;
+    const kpiRitmo = ritmoDivision(techo, ejecutado, semanal);
+    const semKpi = kpiRitmo.semanas.toLocaleString("es-CO", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
+
+    const totalesAgr = agrupadoresDivisionFiltrados.reduce(
+      (acc, r) => ({
+        techo: acc.techo + r.techo_mensual,
+        quinc: acc.quinc + r.cupo_quincenal,
+        sem: acc.sem + r.cupo_semanal,
+        dia: acc.dia + r.cupo_diario,
+        ej: acc.ej + r.ejecutado_real,
+      }),
+      { techo: 0, quinc: 0, sem: 0, dia: 0, ej: 0 }
+    );
+
+    const escalaOpciones = [
+      { id: "MENSUAL", label: "Mensual (100%)" },
+      { id: "QUINCENAL", label: "Quincenal (÷ 2)" },
+      { id: "SEMANAL", label: "Semanal (÷ 4)" },
+      { id: "DIARIO", label: "Diario (÷ Días del mes)" },
+    ];
+
+    const mostrarFiltroAgrupador =
+      subVistaDivision === "AGRUPADOR" || subVistaDivision === "MATRIZ";
+    const mostrarFiltrosServicioCups = subVistaDivision === "SERVICIOS";
+
+    return (
+      <div className="space-y-4">
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
+            <button
+              type="button"
+              onClick={() => setMostrarTarjetasDivision((p) => !p)}
+              className={
+                mostrarTarjetasDivision
+                  ? "text-xs font-bold text-[#1B2A59] border border-slate-200 px-3.5 py-2 rounded-xl bg-slate-50 cursor-pointer shrink-0"
+                  : "animate-pulso-graficas bg-[#FFF0F5] hover:bg-[#FCE7EF] text-[#D81B60] border border-[#D81B60]/45 font-bold text-xs px-3.5 py-2 rounded-xl cursor-pointer shrink-0"
+              }
+            >
+              {mostrarTarjetasDivision ? "Ocultar tarjetas" : "Mostrar tarjetas"}
+            </button>
+            <div className="flex flex-wrap items-center gap-2 justify-end flex-1">
+              <span className="text-xs font-semibold text-[#1B2A59] bg-[#FCE7EF]/60 border border-[#F2C6D4] px-3 py-2 rounded-full">
+                {pillContexto}
+              </span>
+              <button
+                type="button"
+                onClick={() => cargarDivisionMensual()}
+                disabled={cargandoDivisionMensual}
+                className="bg-white hover:bg-[#1B2A59] text-[#1B2A59] hover:text-white border border-[#1B2A59]/25 font-semibold text-xs px-3.5 py-2 rounded-xl cursor-pointer disabled:opacity-50"
+              >
+                {cargandoDivisionMensual ? "Actualizando…" : "Actualizar"}
+              </button>
+            </div>
+          </div>
+          {mostrarTarjetasDivision && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-3">
+              <div className="rounded-xl border border-slate-200/80 p-3 bg-white">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Techo mensual</p>
+                <p className="text-lg font-extrabold text-[#1B2A59] mt-1">{fmtDiv(techo)}</p>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 p-3 bg-white">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Cupo quincenal (÷ 2)</p>
+                <p className="text-lg font-extrabold text-[#1B2A59] mt-1">{fmtDiv(quincenal)}</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Presupuesto cada 2 semanas</p>
+              </div>
+              <div className="rounded-xl border border-[#D81B60]/35 p-3 bg-[#FFF8FA]">
+                <p className="text-[10px] font-bold text-[#D81B60] uppercase tracking-wide">Cupo semanal (÷ 4)</p>
+                <p className="text-lg font-extrabold text-[#1B2A59] mt-1">{fmtDiv(semanal)}</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Presupuesto máximo por semana</p>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 p-3 bg-white">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">
+                  Cupo diario (÷ {dias} días)
+                </p>
+                <p className="text-lg font-extrabold text-[#1B2A59] mt-1">{fmtDiv(diario)}</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Promedio diario permitido</p>
+              </div>
+              <div className="rounded-xl border border-slate-200/80 p-3 bg-white">
+                <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">Ejecutado real mes</p>
+                <p className="text-lg font-extrabold text-[#D81B60] mt-1">{fmtDiv(ejecutado)}</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">
+                  {semKpi} de 4,0 sem consumidas ·{" "}
+                  {kpiRitmo.pctMes.toLocaleString("es-CO", { maximumFractionDigits: 0 })}%
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <div className="flex flex-col lg:flex-row lg:items-end gap-3">
+            <div className="w-full lg:w-[86px] shrink-0">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
+              <input
+                type="number"
+                min={2020}
+                max={2035}
+                value={divAnio}
+                onChange={(e) => setDivAnio(Number(e.target.value) || divAnio)}
+                className="w-full h-[38px] box-border px-3 text-sm border border-slate-200 rounded-lg focus:border-[#D81B60] outline-none"
+              />
+            </div>
+            <div ref={dropdownDivMesRef} className="relative w-full lg:w-[170px] shrink-0">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setDropdownDivMesOpen((p) => !p);
+                  setDropdownDivEmpresaOpen(false);
+                  setDropdownDivAgrupadorOpen(false);
+                  setDropdownDivServicioOpen(false);
+                }}
+                className={claseDisparadorDiv(dropdownDivMesOpen)}
+              >
+                <span className="truncate text-xs font-medium text-slate-800">
+                  {mesSel?.label || "Mes"}
+                </span>
+                <IconChevronDownCompSrv open={dropdownDivMesOpen} />
+              </button>
+              <CompSrvAnimatedDropdownPanel open={dropdownDivMesOpen} className="w-64 overflow-hidden !py-0">
+                <div className="p-2 border-b border-slate-100">
+                  <input
+                    type="text"
+                    value={busquedaDivMes}
+                    onChange={(e) => setBusquedaDivMes(e.target.value)}
+                    placeholder="Buscar mes..."
+                    className="w-full px-2.5 py-1.5 text-xs border border-[#D81B60] rounded-lg focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 py-1">
+                  {opcionesDivMesFiltradas.map((opcion) => (
+                    <button
+                      key={opcion.value}
+                      type="button"
+                      onClick={() => {
+                        setDivMes(opcion.value);
+                        setDropdownDivMesOpen(false);
+                        setBusquedaDivMes("");
+                      }}
+                      className={`w-full px-3 py-2 text-left text-xs flex justify-between ${
+                        divMes === opcion.value ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      {opcion.label}
+                      {divMes === opcion.value && <span>✓</span>}
+                    </button>
+                  ))}
+                </div>
+              </CompSrvAnimatedDropdownPanel>
+            </div>
+            <div ref={dropdownDivEmpresaRef} className="relative w-full lg:w-[275px] shrink-0">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setDropdownDivEmpresaOpen((p) => !p);
+                  setDropdownDivMesOpen(false);
+                  setDropdownDivAgrupadorOpen(false);
+                  setDropdownDivServicioOpen(false);
+                }}
+                className={claseDisparadorDiv(dropdownDivEmpresaOpen)}
+              >
+                <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                  {OPCIONES_EMPRESA_PGP.find((o) => o.value === divEmpresa)?.label ||
+                    "Todas (10243 Contributivo + 10244 Subsidiado)"}
+                </span>
+                <IconChevronDownCompSrv open={dropdownDivEmpresaOpen} />
+              </button>
+              <CompSrvAnimatedDropdownPanel open={dropdownDivEmpresaOpen} className="w-80 max-h-72 overflow-y-auto">
+                {OPCIONES_EMPRESA_PGP.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setDivEmpresa(opt.value);
+                      setDropdownDivEmpresaOpen(false);
+                    }}
+                    className={`w-full px-3 py-2 text-left text-xs ${
+                      divEmpresa === opt.value ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </CompSrvAnimatedDropdownPanel>
+            </div>
+            {mostrarFiltroAgrupador && (
+              <div ref={dropdownDivAgrupadorRef} className="relative w-full lg:flex-1 min-w-[180px]">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDropdownDivAgrupadorOpen((p) => !p);
+                    setDropdownDivMesOpen(false);
+                    setDropdownDivEmpresaOpen(false);
+                    setDropdownDivServicioOpen(false);
+                  }}
+                  className={claseDisparadorDiv(dropdownDivAgrupadorOpen)}
+                >
+                  <span className="truncate text-xs font-medium text-slate-800">
+                    {divAgrupador === "ALL"
+                      ? `Todos (${listaAgrupadoresDivision.length})`
+                      : divAgrupador}
+                  </span>
+                  <IconChevronDownCompSrv open={dropdownDivAgrupadorOpen} />
+                </button>
+                <CompSrvAnimatedDropdownPanel
+                  open={dropdownDivAgrupadorOpen}
+                  className="w-full min-w-[240px] overflow-hidden !py-0"
+                >
+                  <div className="p-2 border-b border-slate-100">
+                    <input
+                      type="text"
+                      value={busquedaDivAgrupador}
+                      onChange={(e) => setBusquedaDivAgrupador(e.target.value)}
+                      placeholder="Buscar agrupador..."
+                      className="w-full px-2.5 py-1.5 text-xs border border-[#D81B60] rounded-lg focus:outline-none"
+                    />
+                  </div>
+                  <div className="max-h-56 overflow-y-auto py-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDivAgrupador("ALL");
+                        setDropdownDivAgrupadorOpen(false);
+                        setBusquedaDivAgrupador("");
+                      }}
+                      className={`w-full px-3 py-2 text-left text-xs ${
+                        divAgrupador === "ALL" ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      Todos ({listaAgrupadoresDivision.length})
+                    </button>
+                    {opcionesDivAgrupadorFiltradas.map((nombre) => (
+                      <button
+                        key={nombre}
+                        type="button"
+                        onClick={() => {
+                          setDivAgrupador(nombre);
+                          setDropdownDivAgrupadorOpen(false);
+                          setBusquedaDivAgrupador("");
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs truncate ${
+                          divAgrupador === nombre ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                        }`}
+                      >
+                        {nombre}
+                      </button>
+                    ))}
+                  </div>
+                </CompSrvAnimatedDropdownPanel>
+              </div>
+            )}
+            {mostrarFiltrosServicioCups && (
+              <>
+                <div ref={dropdownDivServicioRef} className="relative w-full lg:flex-1 min-w-[180px]">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Servicio</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDropdownDivServicioOpen((p) => !p);
+                      setDropdownDivMesOpen(false);
+                      setDropdownDivEmpresaOpen(false);
+                      setDropdownDivAgrupadorOpen(false);
+                    }}
+                    className={claseDisparadorDiv(dropdownDivServicioOpen)}
+                  >
+                    <span className="truncate text-xs font-medium text-slate-800">
+                      {divServicio === "ALL"
+                        ? `Todos (${listaServiciosDivision.length})`
+                        : divServicio}
+                    </span>
+                    <IconChevronDownCompSrv open={dropdownDivServicioOpen} />
+                  </button>
+                  <CompSrvAnimatedDropdownPanel
+                    open={dropdownDivServicioOpen}
+                    className="w-full min-w-[240px] overflow-hidden !py-0"
+                  >
+                    <div className="p-2 border-b border-slate-100">
+                      <input
+                        type="text"
+                        value={busquedaDivServicio}
+                        onChange={(e) => setBusquedaDivServicio(e.target.value)}
+                        placeholder="Buscar servicio..."
+                        className="w-full px-2.5 py-1.5 text-xs border border-[#D81B60] rounded-lg focus:outline-none"
+                      />
+                    </div>
+                    <div className="max-h-56 overflow-y-auto py-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDivServicio("ALL");
+                          setDivVinculoOrigen(null);
+                          setDropdownDivServicioOpen(false);
+                          setBusquedaDivServicio("");
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs ${
+                          divServicio === "ALL" ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                        }`}
+                      >
+                        Todos ({listaServiciosDivision.length})
+                      </button>
+                      {opcionesDivServicioFiltradas.map((nombre) => (
+                        <button
+                          key={nombre}
+                          type="button"
+                          onClick={() => {
+                            setDivServicio(nombre);
+                            setDivVinculoOrigen("servicio");
+                            const cups = serviciosDivisionBase
+                              .filter((s) => (s.servicio_nt || s.servicio_tmpbi1) === nombre)
+                              .map((s) => s.codigo_cups)
+                              .filter(Boolean);
+                            const unico = cups.length === 1 ? cups[0] : "";
+                            setDivCupsInput(unico);
+                            setDropdownDivServicioOpen(false);
+                            setBusquedaDivServicio("");
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs truncate ${
+                            divServicio === nombre ? "bg-[#FCE7EF] text-[#D81B60] font-bold" : "hover:bg-slate-50"
+                          }`}
+                        >
+                          {nombre}
+                        </button>
+                      ))}
+                    </div>
+                  </CompSrvAnimatedDropdownPanel>
+                </div>
+                <div className="w-full lg:flex-1 min-w-[140px]">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Código CUPS</label>
+                  <input
+                    type="text"
+                    value={divCupsInput}
+                    onChange={(e) => {
+                      setDivCupsInput(e.target.value);
+                      if (divVinculoOrigen === "servicio") setDivVinculoOrigen(null);
+                    }}
+                    placeholder="Buscar CUPS…"
+                    className="w-full h-[38px] box-border px-3 text-xs font-mono border border-slate-200 rounded-lg focus:border-[#D81B60] outline-none"
+                  />
+                </div>
+              </>
+            )}
+            {hayFiltrosDivisionVisibles && (
+              <button
+                type="button"
+                onClick={limpiarFiltrosDivision}
+                className="h-[38px] self-end text-xs font-semibold text-slate-500 hover:text-[#D81B60] px-2 cursor-pointer shrink-0"
+              >
+                Limpiar
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2 mt-4">
+            {[
+              { id: "AGRUPADOR", label: "1. División por Agrupador" },
+              { id: "SERVICIOS", label: "2. División por Servicio (CUPS)" },
+              { id: "MATRIZ", label: "3. Matriz Mes a Mes (Ene - Dic)" },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => cambiarSubVistaDivision(tab.id)}
+                className={`text-xs font-bold px-3.5 py-2 rounded-full transition cursor-pointer ${
+                  subVistaDivision === tab.id
+                    ? "bg-[#D81B60] text-white shadow-sm"
+                    : "bg-[#FCE7EF] text-[#1B2A59] hover:bg-[#FAD1E1]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {cargandoDivisionMensual && !divisionMensual ? (
+          <div className="text-center text-sm text-slate-500 py-8">Cargando división mensual…</div>
+        ) : null}
+
+        {subVistaDivision === "AGRUPADOR" && (
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left min-w-[900px]">
+                <thead>
+                  <tr className="bg-[#FDF7F9] border-b border-[#F2C6D4] text-slate-600">
+                    <th className="px-3 py-3 font-bold">Agrupador</th>
+                    <th className="px-3 py-3 font-bold text-[#1B2A59]">Techo Mensual ($)</th>
+                    <th className="px-3 py-3 font-semibold bg-slate-50/70">Quincenal (÷ 2)</th>
+                    <th className="px-3 py-3 font-semibold bg-[#FFF8FA] text-[#D81B60]">Semanal (÷ 4)</th>
+                    <th className="px-3 py-3 font-semibold bg-slate-50/70">Diario (÷ {diasActivo}d)</th>
+                    <th className="px-3 py-3 font-bold">Ejecutado Real ($)</th>
+                    <th className="px-3 py-3 font-semibold">Ritmo de Consumo</th>
+                    <th className="px-3 py-3 font-semibold">Estado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {agrupadoresDivisionFiltrados.map((row) => {
+                    const est = estadoDivisionFila(row.techo_mensual, row.ejecutado_real);
+                    return (
+                      <tr key={row.agrupador} className="hover:bg-slate-50/50">
+                        <td className="px-3 py-2.5 font-medium text-slate-800 max-w-[220px]">{row.agrupador}</td>
+                        <td className="px-3 py-2.5 font-bold text-[#1B2A59]">{fmtDiv(row.techo_mensual)}</td>
+                        <td className="px-3 py-2.5 bg-slate-50/40">{fmtDiv(row.cupo_quincenal)}</td>
+                        <td className="px-3 py-2.5 bg-[#FFF8FA]/80 font-semibold text-[#1B2A59]">
+                          {fmtDiv(row.cupo_semanal)}
+                        </td>
+                        <td className="px-3 py-2.5 bg-slate-50/40">{fmtDiv(row.cupo_diario)}</td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-800">{fmtDiv(row.ejecutado_real)}</td>
+                        <td className="px-3 py-2.5">{celdaRitmoDivision(row)}</td>
+                        <td className="px-3 py-2.5">{badgeEstadoDivision(est)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-[#1B2A59] text-white font-bold sticky bottom-0">
+                    <td className="px-3 py-3">Totales visibles</td>
+                    <td className="px-3 py-3">{fmtDiv(totalesAgr.techo)}</td>
+                    <td className="px-3 py-3">{fmtDiv(totalesAgr.quinc)}</td>
+                    <td className="px-3 py-3">{fmtDiv(totalesAgr.sem)}</td>
+                    <td className="px-3 py-3">{fmtDiv(totalesAgr.dia)}</td>
+                    <td className="px-3 py-3">{fmtDiv(totalesAgr.ej)}</td>
+                    <td colSpan={2} className="px-3 py-3" />
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {subVistaDivision === "SERVICIOS" && (
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left min-w-[1040px]">
+                <thead>
+                  <tr className="bg-[#FDF7F9] border-b border-[#F2C6D4] text-slate-600">
+                    <th className="px-3 py-3 font-bold">CUPS (NT)</th>
+                    <th className="px-3 py-3 font-semibold">Servicio / Agrupador</th>
+                    <th
+                      className="px-3 py-3 font-bold text-[#1B2A59] cursor-pointer"
+                      onClick={() => alternarOrdenDivisionCol("techo_mensual")}
+                    >
+                      Techo Mensual ($) {ordenDivisionServicios.col === "techo_mensual" ? (ordenDivisionServicios.dir === "desc" ? "↓" : "↑") : ""}
+                    </th>
+                    <th
+                      className="px-3 py-3 font-semibold bg-slate-50/70 cursor-pointer"
+                      onClick={() => alternarOrdenDivisionCol("cupo_quincenal")}
+                    >
+                      Quincenal (÷ 2)
+                    </th>
+                    <th
+                      className="px-3 py-3 font-semibold bg-[#FFF8FA] text-[#D81B60] cursor-pointer"
+                      onClick={() => alternarOrdenDivisionCol("cupo_semanal")}
+                    >
+                      Semanal (÷ 4)
+                    </th>
+                    <th
+                      className="px-3 py-3 font-semibold bg-slate-50/70 cursor-pointer"
+                      onClick={() => alternarOrdenDivisionCol("cupo_diario")}
+                    >
+                      Diario (÷ {diasActivo}d)
+                    </th>
+                    <th
+                      className="px-3 py-3 font-bold cursor-pointer"
+                      onClick={() => alternarOrdenDivisionCol("ejecutado_real")}
+                    >
+                      Ejecutado Real ($)
+                    </th>
+                    <th className="px-3 py-3 font-semibold">Ritmo / Estado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {divisionPaginacionServicios.filas.map((row) => {
+                    const est = estadoDivisionFila(row.techo_mensual, row.ejecutado_real);
+                    return (
+                      <tr key={row.codigo_cups} className="hover:bg-slate-50/50">
+                        <td className="px-3 py-2.5">
+                          <span className="font-mono text-[10px] font-bold bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            {row.codigo_cups}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 max-w-[260px]">
+                          <p className="font-medium text-slate-800 truncate">{row.servicio_nt || row.servicio_tmpbi1}</p>
+                          <p className="text-[10px] text-slate-500 truncate">{row.agrupador}</p>
+                        </td>
+                        <td className="px-3 py-2.5 font-bold text-[#1B2A59]">{fmtDiv(row.techo_mensual)}</td>
+                        <td className="px-3 py-2.5 bg-slate-50/40">{fmtDiv(row.cupo_quincenal)}</td>
+                        <td className="px-3 py-2.5 bg-[#FFF8FA]/80">{fmtDiv(row.cupo_semanal)}</td>
+                        <td className="px-3 py-2.5 bg-slate-50/40">{fmtDiv(row.cupo_diario)}</td>
+                        <td className="px-3 py-2.5 font-semibold">{fmtDiv(row.ejecutado_real)}</td>
+                        <td className="px-3 py-2.5 space-y-1">
+                          {celdaRitmoDivision(row)}
+                          {badgeEstadoDivision(est)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3 border-t border-[#F2C6D4] bg-[#FDF7F9] text-xs text-slate-600">
+              <p>
+                Mostrando{" "}
+                {divisionPaginacionServicios.total === 0 ? 0 : divisionPaginacionServicios.inicio + 1} –{" "}
+                {divisionPaginacionServicios.fin} de {divisionPaginacionServicios.total} servicios
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={divisionPaginacionServicios.pagina <= 1}
+                  onClick={() => setPaginaDivisionServicios((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-[#1B2A59] text-[#1B2A59] font-semibold disabled:opacity-40 cursor-pointer"
+                >
+                  ← Anterior
+                </button>
+                <span className="font-semibold text-[#1B2A59]">
+                  Página {divisionPaginacionServicios.pagina} de {divisionPaginacionServicios.totalPaginas}
+                </span>
+                <button
+                  type="button"
+                  disabled={divisionPaginacionServicios.pagina >= divisionPaginacionServicios.totalPaginas}
+                  onClick={() =>
+                    setPaginaDivisionServicios((p) =>
+                      Math.min(divisionPaginacionServicios.totalPaginas, p + 1)
+                    )
+                  }
+                  className="px-3 py-1.5 rounded-lg border border-[#D81B60] bg-[#D81B60] text-white font-semibold disabled:opacity-40 cursor-pointer"
+                >
+                  Siguiente →
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {subVistaDivision === "MATRIZ" && (
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 py-3 border-b border-slate-100">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#1B2A59]">Proyección vs ejecutado — 12 meses</p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {subtituloEscalaMatriz[escalaMatrizDivision] || subtituloEscalaMatriz.MENSUAL}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl shrink-0">
+                {escalaOpciones.map((op) => (
+                  <button
+                    key={op.id}
+                    type="button"
+                    onClick={() => setEscalaMatrizDivision(op.id)}
+                    className={`text-[10px] font-bold px-2.5 py-1.5 rounded-lg cursor-pointer transition ${
+                      escalaMatrizDivision === op.id
+                        ? "bg-white text-[#D81B60] shadow-sm"
+                        : "text-slate-600 hover:text-[#1B2A59]"
+                    }`}
+                  >
+                    {op.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="overflow-x-auto max-h-[70vh]">
+              <table className="w-full text-[10px] text-left min-w-[1100px]">
+                <thead className="sticky top-0 z-10 bg-[#FDF7F9]">
+                  <tr className="border-b border-[#F2C6D4]">
+                    <th className="px-3 py-2 font-bold sticky left-0 z-20 bg-[#FDF7F9] min-w-[200px]">Agrupador</th>
+                    {MESES_GRAFICA.map((m, idx) => (
+                      <th key={m.key} className="px-2 py-2 font-semibold text-center min-w-[88px]">
+                        {m.corto}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {agrupadoresDivisionFiltrados.map((row) => (
+                    <tr key={`mat-${row.agrupador}`} className="hover:bg-slate-50/40">
+                      <td className="px-3 py-2 font-medium text-slate-800 sticky left-0 bg-white z-[5] border-r border-slate-100 max-w-[200px] truncate">
+                        {row.agrupador}
+                      </td>
+                      {MESES_GRAFICA.map((_, idx) => {
+                        const numMes = idx + 1;
+                        const mc = row.meses?.[String(numMes)] || {};
+                        const { techoCelda, ejecutadoCelda, excedeTecho } = valoresCeldaMatriz(
+                          mc,
+                          numMes,
+                          row.techo_mensual
+                        );
+                        return (
+                          <td key={numMes} className="px-2 py-2 align-top text-center">
+                            <p className="font-bold text-xs text-[#1B2A59]">
+                              {fmtDiv(Math.round(techoCelda))}
+                            </p>
+                            <p
+                              className={`text-[9px] mt-0.5 ${
+                                excedeTecho
+                                  ? "text-[#D81B60] font-semibold"
+                                  : "text-slate-500"
+                              }`}
+                            >
+                              Ej: {fmtDiv(Math.round(ejecutadoCelda))}
+                            </p>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-[#1B2A59] text-white font-bold border-t border-[#F2C6D4]">
+                    <td className="px-3 py-2.5 sticky left-0 z-20 bg-[#1B2A59] min-w-[200px]">
+                      TOTAL GENERAL
+                    </td>
+                    {totalesMatrizPorMes.map((tot, idx) => (
+                      <td key={MESES_GRAFICA[idx].key} className="px-2 py-2.5 text-center align-top">
+                        <p className="font-bold text-xs text-white">
+                          {fmtDiv(Math.round(tot.techo))}
+                        </p>
+                        <p
+                          className={`text-[9px] mt-0.5 ${
+                            tot.excedeTecho ? "text-[#FCE7EF] font-semibold" : "text-white/75"
+                          }`}
+                        >
+                          Ej: {fmtDiv(Math.round(tot.ejecutado))}
+                        </p>
+                      </td>
+                    ))}
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
         )}
       </div>
     );
@@ -4126,6 +5221,7 @@ export default function App() {
                   setDropdownCompMesOpen((prev) => !prev);
                   setDropdownCompEmpresaOpen(false);
                   setDropdownCompEstadoOpen(false);
+                  setDropdownCompAgrupadorOpen(false);
                   setBusquedaCompMes("");
                 }}
                 className={`w-full px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
@@ -4207,6 +5303,7 @@ export default function App() {
                   setDropdownCompEmpresaOpen((prev) => !prev);
                   setDropdownCompMesOpen(false);
                   setDropdownCompEstadoOpen(false);
+                  setDropdownCompAgrupadorOpen(false);
                 }}
                 className={`w-full min-h-[40px] px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompEmpresaOpen
@@ -4273,6 +5370,7 @@ export default function App() {
                   setDropdownCompEstadoOpen((prev) => !prev);
                   setDropdownCompMesOpen(false);
                   setDropdownCompEmpresaOpen(false);
+                  setDropdownCompAgrupadorOpen(false);
                 }}
                 className={`w-full px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompEstadoOpen
@@ -4329,15 +5427,107 @@ export default function App() {
                 </div>
               )}
             </div>
-            <div className="lg:col-span-3">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar agrupador</label>
-              <input
-                type="text"
-                value={compBusqueda}
-                onChange={(e) => setCompBusqueda(e.target.value)}
-                placeholder="Nombre agrupador..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
-              />
+            <div ref={dropdownCompAgrupadorRef} className="relative lg:col-span-3">
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setDropdownCompAgrupadorOpen((prev) => !prev);
+                  setDropdownCompMesOpen(false);
+                  setDropdownCompEmpresaOpen(false);
+                  setDropdownCompEstadoOpen(false);
+                  if (!dropdownCompAgrupadorOpen) setBusquedaCompAgrupador("");
+                }}
+                className={`w-full h-[38px] box-border px-3 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                  dropdownCompAgrupadorOpen
+                    ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
+                    : compBusqueda.trim()
+                      ? "border-[#D81B60]/60 bg-[#FFF9FB]"
+                      : "border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                  {!compBusqueda.trim()
+                    ? `Todos (${listaAgrupadoresComparativo.length})`
+                    : compBusqueda.trim()}
+                </span>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  aria-hidden="true"
+                  className={`w-4 h-4 shrink-0 transition-transform duration-200 ease-out ${
+                    dropdownCompAgrupadorOpen ? "rotate-180 text-[#D81B60]" : "text-slate-400"
+                  }`}
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+
+              {dropdownCompAgrupadorOpen && (
+                <div className="absolute right-0 min-w-[320px] sm:w-[390px] max-w-[90vw] z-50 mt-1.5 bg-white rounded-2xl border border-[#F2C6D4] shadow-xl overflow-hidden">
+                  <div className="p-2.5 border-b border-slate-100 bg-white">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={busquedaCompAgrupador}
+                      onChange={(e) => setBusquedaCompAgrupador(e.target.value)}
+                      placeholder="Buscar agrupador..."
+                      className="w-full border border-[#D81B60]/60 focus:border-[#D81B60] focus:ring-2 focus:ring-[#D81B60]/15 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 outline-none"
+                    />
+                  </div>
+                  <div className="max-h-64 overflow-y-auto custom-scrollbar divide-y divide-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompBusqueda("");
+                        setDropdownCompAgrupadorOpen(false);
+                        setBusquedaCompAgrupador("");
+                      }}
+                      className={`w-full px-3.5 py-2.5 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition ${
+                        !compBusqueda.trim()
+                          ? "bg-[#FCE7EF]/60 text-[#D81B60] font-semibold"
+                          : "text-slate-700 hover:bg-slate-50 font-medium"
+                      }`}
+                    >
+                      <span>Todos ({listaAgrupadoresComparativo.length})</span>
+                      {!compBusqueda.trim() && <span className="shrink-0 text-[#D81B60]">✓</span>}
+                    </button>
+                    {agrupadoresComparativoFiltrados.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs text-slate-400 text-center">
+                        No se encontraron agrupadores
+                      </div>
+                    ) : (
+                      agrupadoresComparativoFiltrados.map((nombre) => {
+                        const activo = compBusqueda.trim() === nombre;
+                        return (
+                          <button
+                            key={nombre}
+                            type="button"
+                            onClick={() => {
+                              setCompBusqueda(nombre);
+                              setDropdownCompAgrupadorOpen(false);
+                              setBusquedaCompAgrupador("");
+                            }}
+                            className={`w-full px-3.5 py-2.5 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition ${
+                              activo
+                                ? "bg-[#FCE7EF]/60 text-[#D81B60] font-semibold"
+                                : "text-slate-700 hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="leading-snug min-w-0">{nombre}</span>
+                            {activo && <span className="shrink-0 text-[#D81B60]">✓</span>}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -6672,6 +7862,13 @@ export default function App() {
             <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
           </svg>
         );
+      case "calendar":
+        return (
+          <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="18" rx="2" />
+            <path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" />
+          </svg>
+        );
       case "usercog":
         return (
           <svg className={cls} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -6760,6 +7957,13 @@ export default function App() {
             label: "Servicios Específicos",
             tooltip: "Comparativo Servicios Específicos",
             icono: "layers",
+          },
+          {
+            tipo: "vista",
+            vista: "DIVISION_MENSUAL_DIA",
+            label: "División Mensual / Día",
+            tooltip: "División mensual, semanal y diaria vs ejecutado",
+            icono: "calendar",
           },
         ],
       },
@@ -7428,6 +8632,8 @@ export default function App() {
           {vistaActiva === "COMPARATIVO_PGP" && renderVistaComparativoPgp()}
 
           {vistaActiva === "COMPARATIVO_SERVICIOS" && renderVistaComparativoServicios()}
+
+          {vistaActiva === "DIVISION_MENSUAL_DIA" && renderVistaDivisionMensualDia()}
 
           {vistaActiva === "NOTA_TECNICA" && (
           <>

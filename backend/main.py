@@ -1,3 +1,4 @@
+import calendar
 import io
 import json
 import re
@@ -3089,6 +3090,228 @@ def construir_comparativo_pgp(
     }
 
 
+def _cupos_division_mensual(techo_mensual: float, dias_mes: int) -> dict:
+    t = float(techo_mensual or 0)
+    d = max(int(dias_mes or 1), 1)
+    return {
+        "cupo_quincenal": round(t / 2, 2),
+        "cupo_semanal": round(t / 4, 2),
+        "cupo_diario": round(t / d, 2),
+    }
+
+
+def _meses_division_agrupador(item_meses: dict, techo_mensual: float, anio: int) -> dict:
+    out: dict = {}
+    techo = round(float(techo_mensual or 0), 2)
+    for m in range(1, 13):
+        mk = f"{m:02d}"
+        cell = (item_meses or {}).get(mk, {})
+        out[str(m)] = {
+            "techo_mensual": techo,
+            "ejecutado_real": round(float(cell.get("real", 0)), 2),
+            "dias_mes": calendar.monthrange(anio, m)[1],
+        }
+    return out
+
+
+def _meses_division_servicio(item_meses: dict, techo_mensual: float, anio: int) -> dict:
+    out: dict = {}
+    techo = round(float(techo_mensual or 0), 2)
+    for m in range(1, 13):
+        mk = f"{m:02d}"
+        cell = (item_meses or {}).get(mk, {})
+        out[str(m)] = {
+            "techo_mensual": techo,
+            "ejecutado_real": round(float(cell.get("ejecutado", 0)), 2),
+            "dias_mes": calendar.monthrange(anio, m)[1],
+        }
+    return out
+
+
+def construir_division_mensual_payload(
+    comp_payload: dict,
+    srv_payload: dict,
+    anio: int,
+    mes: int,
+) -> dict:
+    mes_int = max(1, min(12, int(mes)))
+    dias_mes = calendar.monthrange(anio, mes_int)[1]
+    mes_key = f"{mes_int:02d}"
+
+    agrupadores: list[dict] = []
+    for item in comp_payload.get("comparativo_items") or []:
+        techo = float(item.get("costo_mensual_pactado") or 0)
+        cupos = _cupos_division_mensual(techo, dias_mes)
+        ej = float((item.get("meses") or {}).get(mes_key, {}).get("real", 0))
+        agrupadores.append({
+            "agrupador": item.get("agrupador_nt"),
+            "techo_mensual": round(techo, 2),
+            **cupos,
+            "ejecutado_real": round(ej, 2),
+            "meses": _meses_division_agrupador(item.get("meses"), techo, anio),
+        })
+
+    servicios: list[dict] = []
+    for item in srv_payload.get("items") or []:
+        techo = float(item.get("techo_mensual_nt") or 0)
+        cupos = _cupos_division_mensual(techo, dias_mes)
+        ej = float((item.get("meses") or {}).get(mes_key, {}).get("ejecutado", 0))
+        servicios.append({
+            "codigo_cups": item.get("codigo_cups"),
+            "servicio_nt": item.get("descripcion_nt"),
+            "servicio_tmpbi1": item.get("servicio_tmpbi1"),
+            "agrupador": item.get("agrupador_nt"),
+            "techo_mensual": round(techo, 2),
+            **cupos,
+            "ejecutado_real": round(ej, 2),
+            "meses": _meses_division_servicio(item.get("meses"), techo, anio),
+        })
+
+    configurado = bool(comp_payload.get("configurado")) and bool(srv_payload.get("configurado"))
+    return {
+        "configurado": configurado,
+        "contratante": comp_payload.get("contratante") or srv_payload.get("contratante"),
+        "anio": anio,
+        "mes": mes_int,
+        "dias_mes": dias_mes,
+        "semanas_mes": 4,
+        "quincenas_mes": 2,
+        "agrupadores": agrupadores,
+        "servicios": servicios,
+    }
+
+
+def _pgp_load_comparativo_payload(
+    cur,
+    id_nota: int,
+    anio: int,
+    codempresa: str,
+    eps_info: dict,
+) -> dict:
+    f_ini = f"{anio}-01-01"
+    f_fin = f"{anio}-12-31"
+    vacio = {
+        "configurado": False,
+        "contratante": eps_info.get("contratante"),
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        "comparativo_items": [],
+        "alertas": [],
+    }
+    if not eps_info.get("configurado"):
+        return vacio
+
+    cache_key = _pgp_comparativo_cache_key(id_nota, f_ini, f_fin, codempresa)
+    cached = _pgp_cache_get("comparativo", cache_key)
+    if cached is not None:
+        return cached
+
+    nota = obtener_nota_completa(id_nota)
+    where_sql, params = _where_sql_comparativo_pgp(f_ini, f_fin, codempresa)
+    mapa = obtener_mapa_cie10(cur)
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa, f_ini, f_fin):
+        filas = store.query_comparativo_filas(f_ini, f_fin, codempresa)
+    else:
+        _configurar_cursor_pgp(cur)
+        cur.execute(
+            f"""
+            SELECT /*+ PARALLEL(t, 4) */
+                COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL') AS agrupappal,
+                TO_CHAR(t.fecha, 'YYYY-MM') AS periodo_mes,
+                SUM(NVL(t.total, 0)) AS total_real,
+                COUNT(DISTINCT t.identificacion) AS pacientes_unicos,
+                COUNT(*) AS registros
+            FROM tmpbi1 t
+            WHERE {where_sql}
+            GROUP BY
+                COALESCE(NULLIF(TRIM(t.agrupappal), ''), 'SIN AGRUPADOR PRINCIPAL'),
+                TO_CHAR(t.fecha, 'YYYY-MM')
+            ORDER BY 1, 2
+            """,
+            params,
+        )
+        filas = cur.fetchall()
+    comparativo = construir_comparativo_pgp(nota, filas, anio)
+    payload = {
+        "configurado": True,
+        "contratante": eps_info["contratante"],
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        **comparativo,
+    }
+    _pgp_cache_set("comparativo", cache_key, payload)
+    return payload
+
+
+def _pgp_load_comparativo_servicios_payload(
+    cur,
+    id_nota: int,
+    anio: int,
+    codempresa: str,
+    eps_info: dict,
+) -> dict:
+    f_ini = f"{anio}-01-01"
+    f_fin = f"{anio}-12-31"
+    vacio = {
+        "configurado": False,
+        "contratante": eps_info.get("contratante"),
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        "items": [],
+        "alertas": [],
+    }
+    if not eps_info.get("configurado") or eps_info.get("eps_key") != "SANITAS":
+        return vacio
+
+    cache_key = _pgp_comparativo_servicios_cache_key(id_nota, anio, codempresa)
+    cached = _pgp_cache_get("comparativo_servicios_v2", cache_key)
+    if cached is not None:
+        return cached
+
+    nota = obtener_nota_completa(id_nota)
+    techos = _techos_cups_desde_nota(nota)
+    where_sql, params = _where_sql_comparativo_pgp(f_ini, f_fin, codempresa)
+    col_cant = _resolver_col_cant_tmpbi1(cur)
+    col_pac = _resolver_col_paciente_tmpbi1(cur)
+    cantidad_sql = f"SUM(NVL(t.{col_cant}, 1))" if col_cant else "COUNT(*)"
+    mapa = obtener_mapa_cie10(cur)
+    store = get_pgp_ram_store()
+    if _pgp_ensure_ram(cur, mapa, f_ini, f_fin):
+        filas = store.query_comparativo_servicios_filas(f_ini, f_fin, codempresa, col_cant)
+    else:
+        _configurar_cursor_pgp(cur)
+        cur.execute(
+            f"""
+            SELECT /*+ PARALLEL(t, 4) */
+                UPPER(TRIM(t.codserv)) AS codserv,
+                MAX(UPPER(TRIM(t.servicio))) AS servicio,
+                EXTRACT(MONTH FROM t.fecha) AS mes_num,
+                {cantidad_sql} AS cantidad_real,
+                COUNT(*) AS registros_real,
+                COUNT(DISTINCT TRIM(t.{col_pac})) AS pacientes_unicos,
+                SUM(NVL(t.total, 0)) AS ejecutado_real
+            FROM tmpbi1 t
+            WHERE {where_sql}
+              AND TRIM(t.codserv) IS NOT NULL
+            GROUP BY UPPER(TRIM(t.codserv)), EXTRACT(MONTH FROM t.fecha)
+            ORDER BY 1, 3
+            """,
+            params,
+        )
+        filas = cur.fetchall()
+    comparativo = construir_comparativo_servicios_pgp(techos, filas, anio)
+    payload = {
+        "configurado": True,
+        "contratante": eps_info["contratante"],
+        "fecha_inicio": f_ini,
+        "fecha_fin": f_fin,
+        **comparativo,
+    }
+    _pgp_cache_set("comparativo_servicios_v2", cache_key, payload)
+    return payload
+
+
 @app.get("/api/notas-tecnicas/{id_nota}/pgp-comparativo")
 def obtener_comparativo_pgp_por_nota(
     id_nota: int,
@@ -3264,6 +3487,52 @@ def obtener_comparativo_servicios_pgp_por_nota(
         raise HTTPException(
             status_code=500,
             detail=f"Error generando comparativo por servicios PGP: {str(e)}",
+        )
+    finally:
+        cur.close()
+        conn.close()
+
+
+@app.get("/api/notas-tecnicas/{id_nota}/division-mensual")
+def obtener_division_mensual_pgp(
+    id_nota: int,
+    anio: int = Query(2026),
+    mes: int = Query(1, ge=1, le=12),
+    empresa: str = Query("TODAS"),
+    user=Depends(get_current_user),
+):
+    emp_norm = (empresa or "TODAS").strip().upper()
+    codempresa = "ALL" if emp_norm in ("TODAS", "ALL", "") else empresa.strip()
+
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        eps_info = obtener_config_eps_nota(cur, id_nota)
+        mes_int = max(1, min(12, int(mes)))
+        vacio = {
+            "configurado": False,
+            "contratante": eps_info.get("contratante"),
+            "anio": anio,
+            "mes": mes_int,
+            "dias_mes": calendar.monthrange(anio, mes_int)[1],
+            "semanas_mes": 4,
+            "quincenas_mes": 2,
+            "agrupadores": [],
+            "servicios": [],
+        }
+        if not eps_info.get("configurado") or eps_info.get("eps_key") != "SANITAS":
+            return vacio
+
+        comp = _pgp_load_comparativo_payload(cur, id_nota, anio, codempresa, eps_info)
+        srv = _pgp_load_comparativo_servicios_payload(cur, id_nota, anio, codempresa, eps_info)
+        return construir_division_mensual_payload(comp, srv, anio, mes_int)
+    except HTTPException:
+        raise
+    except Exception as e:
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error generando división mensual PGP: {str(e)}",
         )
     finally:
         cur.close()
