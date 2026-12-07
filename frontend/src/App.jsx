@@ -21,6 +21,9 @@ import {
 } from "./utils/guiaInteractiva";
 import DocumentacionPage from "./pages/DocumentacionPage";
 import { DESTINOS_APP } from "./data/documentacionData";
+import { BotonExportarExcel, ContenedorExportable } from "./components/ExportarExcel";
+import { useExportacionesApp } from "./hooks/useExportacionesApp";
+import { filasExportDesdeDetallePacientes } from "./utils/exportBuildersApp";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 
@@ -3315,6 +3318,141 @@ export default function App() {
     compMesFiltro,
   ]);
 
+  const {
+    exportConsolidadoMensual,
+    exportGraficaPacientesMes,
+    exportGraficaValorMes,
+    exportRankingAgrupappal,
+    exportMedOncologicos,
+    exportMedicos,
+    exportDetallePacientes,
+    exportNotaTecnicaTabla,
+    exportComparativoGrafica,
+    exportComparativoDetalle,
+    exportComparativoMatriz,
+    exportAlertasPgp,
+    exportCompServGrafica,
+    exportCompServDetalle,
+    exportCompServMatriz,
+    exportDivisionAgrupador,
+    exportDivisionServicios,
+    exportDivisionMatriz,
+  } = useExportacionesApp({
+    nota,
+    calculos,
+    MESES_GRAFICA,
+    OPCIONES_EMPRESA_PGP,
+    OPCIONES_COMP_ESTADO,
+    COMP_SERV_ESTADO_OPTS,
+    COMP_MESES_OPTS,
+    MESES_PGP_LABELS,
+    MESES_PGP,
+    resumenPgp,
+    totalesVerticalesPgp,
+    pgpFiltrosAplicados,
+    kpiPgp,
+    datosGraficasMensualesPgp,
+    techoMensualGraficaPgp,
+    rankingAgrupappalChart,
+    medOncologicosFiltrados,
+    medicosFiltrados,
+    metricaMedOncologicos,
+    metricaMedicos,
+    detallePacientesFiltrados,
+    busquedaPaciente,
+    obtenerMontoNumericoDetallePgp,
+    filtroTexto,
+    soloConFrecuencia,
+    filtroEstado,
+    compAnio,
+    compMesFiltro,
+    compCodEmpresa,
+    compFiltroEstado,
+    compBusqueda,
+    itemsComparativoVisibles,
+    datosGraficaComparativo,
+    calcCompValoresItem,
+    alertasDrawerLista,
+    drawerAlertasAlcance,
+    drawerAlertasSeveridad,
+    drawerAlertasBusqueda,
+    compSrvAnio,
+    compSrvMesFiltro,
+    compSrvCodEmpresa,
+    compSrvFiltroEstado,
+    compSrvBusqueda,
+    serviciosComparativoFiltrados,
+    datosGraficaCompServ,
+    calcCompSrvValoresItem,
+    obtenerEstadoFilaCompServ,
+    divAnio,
+    divMes,
+    divEmpresa,
+    divAgrupador,
+    divServicio,
+    divCupsDebounced,
+    subVistaDivision,
+    escalaMatrizDivision,
+    agrupadoresDivisionFiltrados,
+    serviciosDivisionFiltrados,
+    busquedaMedOncologico,
+    busquedaMedico,
+  });
+
+  const filtrarDetallePacientesParaExport = useCallback(
+    (base, busqueda, ordenTotal) => {
+      const lista = Array.isArray(base) ? [...base] : [];
+      const q = String(busqueda || "").trim().toLowerCase();
+      const filtrados = !q
+        ? lista
+        : lista.filter((p) =>
+            [p.identificacion, p.nombres, p.empresa, p.mes, p.concepto, p.dx1, p.dx1nom]
+              .filter(Boolean)
+              .some((campo) => String(campo).toLowerCase().includes(q))
+          );
+      if (ordenTotal === "desc") {
+        filtrados.sort(
+          (a, b) => obtenerMontoNumericoDetallePgp(b) - obtenerMontoNumericoDetallePgp(a)
+        );
+      } else if (ordenTotal === "asc") {
+        filtrados.sort(
+          (a, b) => obtenerMontoNumericoDetallePgp(a) - obtenerMontoNumericoDetallePgp(b)
+        );
+      }
+      return filtrados;
+    },
+    []
+  );
+
+  const resolverExportDetallePacientes = useCallback(async () => {
+    if (!nota?.id_nota) return [];
+    const params = buildParamsDetallePgp(pgpFiltrosAplicados, pgpOrdenTotal);
+    const url = `${API_URL}/notas-tecnicas/${nota.id_nota}/pgp-detalle-pacientes?${params.toString()}`;
+    const data = await fetchJsonConCache(url, { forceRefresh: true });
+    const base = Array.isArray(data?.data) ? data.data : [];
+    const filtrados = filtrarDetallePacientesParaExport(
+      base,
+      busquedaPaciente,
+      pgpOrdenTotal
+    );
+    return filasExportDesdeDetallePacientes(filtrados, obtenerMontoNumericoDetallePgp);
+  }, [
+    nota?.id_nota,
+    pgpFiltrosAplicados,
+    pgpOrdenTotal,
+    busquedaPaciente,
+    fetchJsonConCache,
+    filtrarDetallePacientesParaExport,
+  ]);
+
+  const exportDetallePacientesConCarga = useMemo(
+    () => ({
+      ...exportDetallePacientes,
+      resolverFilasAsync: resolverExportDetallePacientes,
+    }),
+    [exportDetallePacientes, resolverExportDetallePacientes]
+  );
+
   const renderVistaGestionUsuarios = () => {
     const idUsuarioActual = Number(user?.id) || 0;
 
@@ -4295,7 +4433,10 @@ export default function App() {
         ) : null}
 
         {subVistaDivision === "AGRUPADOR" && (
-          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+          <ContenedorExportable
+            exportar={exportDivisionAgrupador}
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden"
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left min-w-[900px]">
                 <thead>
@@ -4342,11 +4483,14 @@ export default function App() {
                 </tfoot>
               </table>
             </div>
-          </section>
+          </ContenedorExportable>
         )}
 
         {subVistaDivision === "SERVICIOS" && (
-          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+          <ContenedorExportable
+            exportar={exportDivisionServicios}
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden"
+          >
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left min-w-[1040px]">
                 <thead>
@@ -4447,11 +4591,14 @@ export default function App() {
                 </button>
               </div>
             </div>
-          </section>
+          </ContenedorExportable>
         )}
 
         {subVistaDivision === "MATRIZ" && (
-          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+          <ContenedorExportable
+            exportar={exportDivisionMatriz}
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden"
+          >
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 py-3 border-b border-slate-100">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-[#1B2A59]">Proyección vs ejecutado — 12 meses</p>
@@ -4548,7 +4695,7 @@ export default function App() {
                 </tfoot>
               </table>
             </div>
-          </section>
+          </ContenedorExportable>
         )}
       </div>
     );
@@ -4821,7 +4968,10 @@ export default function App() {
             </div>
           </section>
 
-          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5">
+          <ContenedorExportable
+            exportar={exportCompServGrafica}
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5"
+          >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-[#1B2A59]">
@@ -4894,7 +5044,7 @@ export default function App() {
                   </div>
                 </div>
               ))}
-          </section>
+          </ContenedorExportable>
 
           <div data-tour="comp-srv-subvistas" className="flex flex-wrap gap-2">
             <button
@@ -4938,7 +5088,10 @@ export default function App() {
                   </button>
                 </div>
               )}
-            <div className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white">
+            <ContenedorExportable
+              exportar={exportCompServDetalle}
+              className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+            >
               <table className="w-full text-xs border-collapse min-w-[1300px]">
                 <thead className="bg-[#F8E5EC] text-[#1B2A59]">
                   <tr>
@@ -5058,10 +5211,13 @@ export default function App() {
                 </tbody>
               </table>
               {barraPaginacionCompServ}
-            </div>
+            </ContenedorExportable>
             </div>
           ) : (
-            <div className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white">
+            <ContenedorExportable
+              exportar={exportCompServMatriz}
+              className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+            >
               <table className="w-full text-[10px] border-collapse min-w-[1500px]">
                 <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0">
                   <tr>
@@ -5122,7 +5278,7 @@ export default function App() {
                 </tbody>
               </table>
               {barraPaginacionCompServ}
-            </div>
+            </ContenedorExportable>
           )}
         </div>
       </>
@@ -5605,7 +5761,10 @@ export default function App() {
           )}
         </section>
 
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5">
+        <ContenedorExportable
+          exportar={exportComparativoGrafica}
+          className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5"
+        >
           <div className="flex flex-wrap items-start justify-between gap-3 mb-1">
             <div>
               <h3 className="text-sm font-bold text-[#1B2A59]">
@@ -5675,7 +5834,7 @@ export default function App() {
                 </div>
               </div>
             ))}
-        </section>
+        </ContenedorExportable>
 
         <div data-tour="comp-subvistas" className="flex flex-wrap gap-2">
           <button
@@ -5703,7 +5862,10 @@ export default function App() {
         </div>
 
         {subVistaComparativo === "DETALLE" ? (
-          <div className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white">
+          <ContenedorExportable
+            exportar={exportComparativoDetalle}
+            className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+          >
             <table className="w-full text-xs border-collapse min-w-[1100px]">
               <thead className="bg-[#F8E5EC] text-[#1B2A59]">
                 <tr>
@@ -5794,9 +5956,12 @@ export default function App() {
                 })}
               </tbody>
             </table>
-          </div>
+          </ContenedorExportable>
         ) : (
-          <div className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white">
+          <ContenedorExportable
+            exportar={exportComparativoMatriz}
+            className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+          >
             <table className="w-full text-[10px] border-collapse min-w-[1400px]">
               <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0">
                 <tr>
@@ -5850,7 +6015,7 @@ export default function App() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ContenedorExportable>
         )}
       </div>
 
@@ -5860,6 +6025,10 @@ export default function App() {
           role="presentation"
           onClick={() => setDrawerAlertasOpen(false)}
         >
+          <ContenedorExportable
+            exportar={exportAlertasPgp}
+            className="w-full max-w-2xl h-full relative"
+          >
           <aside
             className="w-full max-w-2xl bg-white h-full shadow-2xl border-l border-[#F2C6D4] flex flex-col"
             role="dialog"
@@ -6045,6 +6214,7 @@ export default function App() {
               </button>
             </footer>
           </aside>
+          </ContenedorExportable>
         </div>
       )}
     </>
@@ -6734,22 +6904,29 @@ export default function App() {
             data-tour="graficas-mensuales-pgp"
             className="bg-white border border-[#F2C6D4] rounded-xl shadow-sm p-4"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="group flex flex-wrap items-center justify-between gap-3 mb-4">
               <h3 className="text-sm font-bold text-[#1B2A59]">Gráficas del consolidado mensual</h3>
-              <button
-                type="button"
-                data-tour="btn-toggle-graficas-pgp"
-                onClick={() => setMostrarGraficasPgp((v) => !v)}
-                className={claseBotonToggleGraficaPgp(mostrarGraficasPgp)}
-              >
-                {!mostrarGraficasPgp && indicadorPulseGraficaPgp}
-                <span>{mostrarGraficasPgp ? "Ocultar gráficas" : "Mostrar gráficas"}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <BotonExportarExcel {...exportGraficaPacientesMes} />
+                <BotonExportarExcel {...exportGraficaValorMes} />
+                <button
+                  type="button"
+                  data-tour="btn-toggle-graficas-pgp"
+                  onClick={() => setMostrarGraficasPgp((v) => !v)}
+                  className={claseBotonToggleGraficaPgp(mostrarGraficasPgp)}
+                >
+                  {!mostrarGraficasPgp && indicadorPulseGraficaPgp}
+                  <span>{mostrarGraficasPgp ? "Ocultar gráficas" : "Mostrar gráficas"}</span>
+                </button>
+              </div>
             </div>
 
             {mostrarGraficasPgp && (
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 mb-5">
-                <div className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
+                <ContenedorExportable
+                  exportar={exportGraficaPacientesMes}
+                  className="bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <div>
                       <h4 className="text-sm font-bold text-[#1B2A59]">Pacientes Atendidos · Mes a Mes</h4>
@@ -6806,9 +6983,12 @@ export default function App() {
                       </ResponsiveContainer>
                     </div>
                   )}
-                </div>
+                </ContenedorExportable>
 
-                <div className="bg-white border border-[#F2C6D4] rounded-2xl p-5 shadow-xs">
+                <ContenedorExportable
+                  exportar={exportGraficaValorMes}
+                  className="bg-white border border-[#F2C6D4] rounded-2xl p-5 shadow-xs"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <div>
                       <h4 className="text-sm font-bold text-[#1B2A59]">Valor Total PGP ($) · Mes a Mes</h4>
@@ -6914,18 +7094,18 @@ export default function App() {
                       </ResponsiveContainer>
                     </div>
                   )}
-                </div>
+                </ContenedorExportable>
               </div>
             )}
           </section>
         )}
 
         {subVistaPgp === "MENSUAL" && resumenPgp.length > 0 && (
-          <div
-            data-tour="grafica-agrupadores-pgp"
+          <ContenedorExportable
+            exportar={exportRankingAgrupappal}
             className="w-full bg-[#FFFDFD] border border-[#F2C6D4] rounded-2xl p-5 shadow-xs mb-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div data-tour="grafica-agrupadores-pgp" className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -7054,15 +7234,15 @@ export default function App() {
                 )}
               </div>
             )}
-          </div>
+          </ContenedorExportable>
         )}
 
         {subVistaPgp === "MENSUAL" && resumenPgp.length > 0 && (
-          <div
-            data-tour="grafica-medicamentos-oncologicos-pgp"
+          <ContenedorExportable
+            exportar={exportMedOncologicos}
             className="w-full bg-[#FFFDFD] border border-[#F2C6D4] rounded-2xl p-5 shadow-xs mb-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div data-tour="grafica-medicamentos-oncologicos-pgp" className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -7277,15 +7457,15 @@ export default function App() {
                 )}
               </div>
             )}
-          </div>
+          </ContenedorExportable>
         )}
 
         {subVistaPgp === "MENSUAL" && resumenPgp.length > 0 && (
-          <div
-            data-tour="grafica-medicos-pgp"
+          <ContenedorExportable
+            exportar={exportMedicos}
             className="w-full bg-[#FFFDFD] border border-[#F2C6D4] rounded-2xl p-5 shadow-xs mb-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div data-tour="grafica-medicos-pgp" className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -7497,15 +7677,15 @@ export default function App() {
                 )}
               </div>
             )}
-          </div>
+          </ContenedorExportable>
         )}
 
         {subVistaPgp === "MENSUAL" && (
-          <section
-            data-tour="tabla-consolidado-mensual-pgp"
+          <ContenedorExportable
+            exportar={exportConsolidadoMensual}
             className="bg-white rounded-lg border border-[#F2C6D4] shadow-sm overflow-hidden"
           >
-            <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
+            <div data-tour="tabla-consolidado-mensual-pgp" className="overflow-x-auto max-h-[65vh] overflow-y-auto">
               <table className="w-full border-collapse text-xs min-w-[1200px]">
                 <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0 z-10">
                   <tr>
@@ -7616,11 +7796,11 @@ export default function App() {
                 )}
               </table>
             </div>
-          </section>
+          </ContenedorExportable>
         )}
 
         {subVistaPgp === "DETALLE" && (
-          <section data-tour="tabla-detalle-pacientes-pgp" className="space-y-3">
+          <section className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
@@ -7645,8 +7825,14 @@ export default function App() {
                 </span>
               )}
             </div>
-            <div className="bg-white rounded-lg border border-[#F2C6D4] shadow-sm overflow-hidden">
-              <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
+            <ContenedorExportable
+              exportar={exportDetallePacientesConCarga}
+              className="bg-white rounded-lg border border-[#F2C6D4] shadow-sm overflow-hidden"
+            >
+              <div
+                data-tour="tabla-detalle-pacientes-pgp"
+                className="overflow-x-auto max-h-[65vh] overflow-y-auto"
+              >
                 <table className="w-full border-collapse text-xs min-w-[1400px]">
                   <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0 z-10">
                     <tr>
@@ -7785,7 +7971,7 @@ export default function App() {
                   </tbody>
                 </table>
               </div>
-            </div>
+            </ContenedorExportable>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#1B2A59]">
               <span>
                 Mostrando{" "}
@@ -8407,7 +8593,7 @@ export default function App() {
 
   const renderAppSidebar = () => (
     <aside
-      className={`fixed inset-y-0 left-0 z-50 h-screen bg-white border-r border-slate-200/90 flex flex-col transition-all duration-300 ease-in-out select-none shadow-2xl lg:sticky lg:top-0 lg:translate-x-0 lg:shadow-none lg:shrink-0 lg:z-30 ${
+      className={`fixed inset-y-0 left-0 z-40 h-screen bg-white border-r border-slate-200/90 flex flex-col transition-all duration-300 ease-in-out select-none shadow-2xl lg:sticky lg:top-0 lg:translate-x-0 lg:shadow-none lg:shrink-0 lg:z-30 ${
         sidebarMovilAbierto ? "translate-x-0 flex w-72" : "-translate-x-full hidden w-72"
       } ${sidebarColapsado ? "lg:w-[78px]" : "lg:w-72"} lg:flex`}
     >
@@ -8611,7 +8797,7 @@ export default function App() {
         <button
           type="button"
           aria-label="Cerrar menú"
-          className="fixed inset-0 z-40 lg:hidden bg-slate-900/40 backdrop-blur-[1px] cursor-default"
+          className="fixed inset-0 z-30 lg:hidden bg-slate-900/40 backdrop-blur-[1px] cursor-default"
           onClick={() => setSidebarMovilAbierto(false)}
         />
       )}
@@ -8813,7 +8999,10 @@ export default function App() {
             </div>
           </section>
 
-          <section className="bg-white rounded-lg border border-slate-300 shadow-sm overflow-hidden">
+          <ContenedorExportable
+            exportar={exportNotaTecnicaTabla}
+            className="bg-white rounded-lg border border-slate-300 shadow-sm overflow-hidden"
+          >
             <div className="overflow-x-auto max-h-[65vh] overflow-y-auto">
               <table className="w-full border-collapse text-xs min-w-[1400px]">
                 <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0 z-20 shadow-sm">
@@ -9144,7 +9333,7 @@ export default function App() {
                 </tbody>
               </table>
             </div>
-          </section>
+          </ContenedorExportable>
           </>
           )}
         </main>
