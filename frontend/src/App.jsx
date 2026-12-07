@@ -4028,7 +4028,7 @@ export default function App() {
       });
     };
     const claseDisparadorDiv = (abierto) =>
-      `w-full h-[38px] box-border px-3 bg-white border rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+      `w-full h-[42px] box-border px-3 bg-white border rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer transition ${
         abierto ? "border-[#D81B60] ring-2 ring-[#D81B60]/15" : "border-slate-200"
       }`;
 
@@ -4141,9 +4141,9 @@ export default function App() {
           )}
         </section>
 
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
-          <div data-tour="div-filtros-bar" className="flex flex-col lg:flex-row lg:items-end gap-3">
-            <div className="w-full lg:w-[86px] shrink-0">
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 overflow-hidden">
+          <div data-tour="div-filtros-bar" className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end gap-3 w-full min-w-0">
+            <div className="w-full min-w-0 lg:w-[86px] shrink-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
               <input
                 type="number"
@@ -4151,7 +4151,7 @@ export default function App() {
                 max={2035}
                 value={divAnio}
                 onChange={(e) => setDivAnio(Number(e.target.value) || divAnio)}
-                className="w-full h-[38px] box-border px-3 text-sm border border-slate-200 rounded-lg focus:border-[#D81B60] outline-none"
+                className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
               />
             </div>
             <div ref={dropdownDivMesRef} className="relative w-full lg:w-[170px] shrink-0">
@@ -4166,7 +4166,7 @@ export default function App() {
                 }}
                 className={claseDisparadorDiv(dropdownDivMesOpen)}
               >
-                <span className="truncate text-xs font-medium text-slate-800">
+                <span className="truncate whitespace-nowrap text-xs font-medium text-slate-800 min-w-0">
                   {mesSel?.label || "Mes"}
                 </span>
                 <IconChevronDownCompSrv open={dropdownDivMesOpen} />
@@ -4202,7 +4202,7 @@ export default function App() {
                 </div>
               </CompSrvAnimatedDropdownPanel>
             </div>
-            <div ref={dropdownDivEmpresaRef} className="relative w-full lg:w-[275px] shrink-0">
+            <div ref={dropdownDivEmpresaRef} className="relative w-full min-w-0 lg:w-[275px] shrink-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
               <button
                 type="button"
@@ -4214,7 +4214,7 @@ export default function App() {
                 }}
                 className={claseDisparadorDiv(dropdownDivEmpresaOpen)}
               >
-                <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                <span className="truncate whitespace-nowrap text-xs font-medium text-slate-800 min-w-0 flex-1 text-left">
                   {OPCIONES_EMPRESA_PGP.find((o) => o.value === divEmpresa)?.label ||
                     "Todas (10243 Contributivo + 10244 Subsidiado)"}
                 </span>
@@ -4716,7 +4716,7 @@ export default function App() {
         : COMP_MESES_OPTS.find((m) => m.value === compSrvMesFiltro)?.label || compSrvMesFiltro;
     const estadoCompSrvSeleccionado = COMP_SERV_ESTADO_OPTS.find((o) => o.value === compSrvFiltroEstado);
     const claseDisparadorCompSrv = (abierto) =>
-      `w-full h-[38px] box-border px-3 bg-white border rounded-lg text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+      `w-full h-[42px] box-border px-3 bg-white border rounded-xl text-left flex items-center justify-between gap-2 cursor-pointer transition ${
         abierto ? "border-[#D81B60] ring-2 ring-[#D81B60]/15" : "border-slate-200"
       }`;
     const {
@@ -4763,13 +4763,13 @@ export default function App() {
     return (
       <>
         <div className="space-y-4">
-          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4">
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 overflow-hidden">
             <div
               data-tour="comp-srv-filtros-bar"
-              className="flex flex-col lg:flex-row lg:items-end gap-2.5"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[96px_148px_minmax(190px,1.25fr)_165px_minmax(180px,1.2fr)_auto] gap-3.5 items-end w-full min-w-0"
             >
-              <div className="w-full lg:w-[86px] shrink-0">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
+              <div className="min-w-0 w-full">
+                <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Año</label>
                 <input
                   type="number"
                   min={2020}
@@ -4779,11 +4779,11 @@ export default function App() {
                     compSrvMesAutoRef.current = false;
                     setCompSrvAnio(Number(e.target.value) || compSrvAnio);
                   }}
-                  className="w-full h-[38px] box-border px-3 text-sm border border-slate-200 rounded-lg focus:border-[#D81B60] outline-none"
+                  className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
                 />
               </div>
-              <div ref={dropdownCompSrvMesRef} className="relative w-full lg:w-[155px] shrink-0">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
+              <div ref={dropdownCompSrvMesRef} className="relative min-w-0 w-full">
+                <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
                 <button
                   type="button"
                   onClick={() => {
@@ -4793,7 +4793,7 @@ export default function App() {
                   }}
                   className={claseDisparadorCompSrv(dropdownCompSrvMesOpen)}
                 >
-                  <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                  <span className="truncate whitespace-nowrap text-xs font-medium text-slate-800 min-w-0">
                     {COMP_MESES_OPTS.find((m) => m.value === compSrvMesFiltro)?.label || "Mes"}
                   </span>
                   <IconChevronDownCompSrv open={dropdownCompSrvMesOpen} />
@@ -4831,8 +4831,8 @@ export default function App() {
                   </div>
                 </CompSrvAnimatedDropdownPanel>
               </div>
-              <div ref={dropdownCompSrvEmpresaRef} className="relative w-full lg:w-[275px] xl:w-[305px] shrink-0">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
+              <div ref={dropdownCompSrvEmpresaRef} className="relative min-w-0 w-full">
+                <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
                 <button
                   type="button"
                   onClick={() => {
@@ -4842,7 +4842,7 @@ export default function App() {
                   }}
                   className={claseDisparadorCompSrv(dropdownCompSrvEmpresaOpen)}
                 >
-                  <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                  <span className="truncate whitespace-nowrap text-xs font-medium text-slate-800 min-w-0 flex-1 text-left">
                     {OPCIONES_EMPRESA_PGP.find((o) => o.value === compSrvCodEmpresa)?.label ||
                       "Todas (10243 Contributivo + 10244 Subsidiado)"}
                   </span>
@@ -4867,9 +4867,9 @@ export default function App() {
                   ))}
                 </CompSrvAnimatedDropdownPanel>
               </div>
-              <div ref={dropdownCompSrvEstadoRef} className="relative w-full lg:w-[175px] shrink-0">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
-                <div className="flex items-center gap-0.5 h-[38px]">
+              <div ref={dropdownCompSrvEstadoRef} className="relative min-w-0 w-full">
+                <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Estado</label>
+                <div className="flex items-center gap-0.5 h-[42px] min-w-0 w-full">
                   <button
                     type="button"
                     onClick={() => {
@@ -4932,39 +4932,46 @@ export default function App() {
                   </div>
                 </CompSrvAnimatedDropdownPanel>
               </div>
-              <div className="w-full lg:flex-1 min-w-[200px]">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Buscar CUPS / Servicio</label>
+              <div className="min-w-0 w-full">
+                <label className="block truncate text-xs font-semibold text-slate-600 mb-1">
+                  Buscar CUPS / Servicio
+                </label>
                 <input
                   type="text"
                   value={compSrvBusqueda}
                   onChange={(e) => setCompSrvBusqueda(e.target.value)}
                   placeholder="Código CUPS, descripción NT o servicio tmpbi1..."
-                  className="w-full h-[38px] box-border px-3 text-sm border border-slate-200 rounded-lg focus:border-[#D81B60] outline-none"
+                  className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  compSrvMesAutoRef.current = false;
-                  limpiarCachePgpCliente();
-                  cargarComparativoServicios(undefined, undefined, undefined, false, true);
-                }}
-                disabled={cargandoComparativoServicios}
-                className="w-full lg:w-auto shrink-0 h-[38px] px-4 bg-white hover:bg-[#1B2A59] text-[#1B2A59] hover:text-white border border-[#1B2A59]/25 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 lg:self-end"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  className="w-4 h-4 shrink-0"
-                  aria-hidden="true"
+              <div className="min-w-0 w-full xl:w-auto">
+                <span className="block truncate text-xs font-semibold text-slate-600 mb-1 xl:invisible" aria-hidden="true">
+                  Actualizar
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    compSrvMesAutoRef.current = false;
+                    limpiarCachePgpCliente();
+                    cargarComparativoServicios(undefined, undefined, undefined, false, true);
+                  }}
+                  disabled={cargandoComparativoServicios}
+                  className="w-full xl:w-auto h-[42px] px-4 bg-white hover:bg-[#1B2A59] text-[#1B2A59] hover:text-white border border-[#1B2A59]/25 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer disabled:opacity-60"
                 >
-                  <path d="M21 12a9 9 0 11-2.64-6.36M21 3v6h-6" />
-                </svg>
-                <span>{cargandoComparativoServicios ? "Actualizando..." : "Actualizar"}</span>
-              </button>
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className="w-4 h-4 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12a9 9 0 11-2.64-6.36M21 3v6h-6" />
+                  </svg>
+                  <span>{cargandoComparativoServicios ? "Actualizando..." : "Actualizar"}</span>
+                </button>
+              </div>
             </div>
           </section>
 
@@ -5397,20 +5404,20 @@ export default function App() {
 
           <div
             data-tour="comp-filtros-bar"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end w-full min-w-0"
           >
-            <div className="lg:col-span-2">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
+            <div className="lg:col-span-2 min-w-0 w-full">
+              <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Año</label>
               <input
                 type="number"
                 min={2020}
                 max={2035}
                 value={compAnio}
                 onChange={(e) => setCompAnio(Number(e.target.value) || compAnio)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:border-[#D81B60] outline-none"
+                className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
               />
             </div>
-            <div ref={dropdownCompMesRef} className="relative lg:col-span-2">
+            <div ref={dropdownCompMesRef} className="relative lg:col-span-2 min-w-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
               <button
                 type="button"
@@ -5421,15 +5428,15 @@ export default function App() {
                   setDropdownCompAgrupadorOpen(false);
                   setBusquedaCompMes("");
                 }}
-                className={`w-full px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full h-[42px] box-border px-3 text-sm bg-white border rounded-xl text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompMesOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
                     : compMesFiltro !== "ALL"
                       ? "border-[#D81B60]/60 bg-[#FFF9FB]"
-                      : "border-slate-300 hover:border-slate-400"
+                      : "border-slate-200 hover:border-slate-300"
                 }`}
               >
-                <span className="truncate font-medium text-slate-800">
+                <span className="truncate whitespace-nowrap font-medium text-slate-800 min-w-0">
                   {COMP_MESES_OPTS.find((m) => m.value === compMesFiltro)?.label || "Mes"}
                 </span>
                 <svg
@@ -5492,7 +5499,7 @@ export default function App() {
               )}
             </div>
 
-            <div ref={dropdownCompEmpresaRef} className="relative lg:col-span-3">
+            <div ref={dropdownCompEmpresaRef} className="relative lg:col-span-3 min-w-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
               <button
                 type="button"
@@ -5502,15 +5509,15 @@ export default function App() {
                   setDropdownCompEstadoOpen(false);
                   setDropdownCompAgrupadorOpen(false);
                 }}
-                className={`w-full min-h-[40px] px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full h-[42px] box-border px-3 text-sm bg-white border rounded-xl text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompEmpresaOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
                     : compCodEmpresa !== "ALL"
                       ? "border-[#D81B60]/60 bg-[#FFF9FB]"
-                      : "border-slate-300 hover:border-slate-400"
+                      : "border-slate-200 hover:border-slate-300"
                 }`}
               >
-                <span className="font-medium text-slate-800 leading-snug whitespace-normal pr-1">
+                <span className="font-medium text-slate-800 truncate whitespace-nowrap min-w-0 flex-1 text-left">
                   {OPCIONES_EMPRESA_PGP.find((opt) => opt.value === compCodEmpresa)?.label ||
                     "Todas (10243 Contributivo + 10244 Subsidiado)"}
                 </span>
@@ -5559,7 +5566,7 @@ export default function App() {
               )}
             </div>
 
-            <div ref={dropdownCompEstadoRef} className="relative lg:col-span-2">
+            <div ref={dropdownCompEstadoRef} className="relative lg:col-span-2 min-w-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
               <button
                 type="button"
@@ -5569,15 +5576,15 @@ export default function App() {
                   setDropdownCompEmpresaOpen(false);
                   setDropdownCompAgrupadorOpen(false);
                 }}
-                className={`w-full px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full h-[42px] box-border px-3 text-sm bg-white border rounded-xl text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompEstadoOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
                     : compFiltroEstado !== "TODOS"
                       ? "border-[#D81B60]/60 bg-[#FFF9FB]"
-                      : "border-slate-300 hover:border-slate-400"
+                      : "border-slate-200 hover:border-slate-300"
                 }`}
               >
-                <span className="truncate font-medium text-slate-800">
+                <span className="truncate whitespace-nowrap font-medium text-slate-800 min-w-0">
                   {OPCIONES_COMP_ESTADO.find((opt) => opt.value === compFiltroEstado)?.label || "Estado"}
                 </span>
                 <svg
@@ -5627,7 +5634,7 @@ export default function App() {
             <div
               ref={dropdownCompAgrupadorRef}
               data-tour="comp-filtro-agrupador"
-              className="relative lg:col-span-3"
+              className="relative lg:col-span-3 min-w-0"
             >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
               <button
@@ -5639,7 +5646,7 @@ export default function App() {
                   setDropdownCompEstadoOpen(false);
                   if (!dropdownCompAgrupadorOpen) setBusquedaCompAgrupador("");
                 }}
-                className={`w-full h-[38px] box-border px-3 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full h-[42px] box-border px-3 text-sm bg-white border rounded-xl text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownCompAgrupadorOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
                     : compBusqueda.trim()
@@ -5647,7 +5654,7 @@ export default function App() {
                       : "border-slate-200 hover:border-slate-300"
                 }`}
               >
-                <span className="truncate text-xs font-medium text-slate-800 min-w-0">
+                <span className="truncate whitespace-nowrap text-xs font-medium text-slate-800 min-w-0">
                   {!compBusqueda.trim()
                     ? `Todos (${listaAgrupadoresComparativo.length})`
                     : compBusqueda.trim()}
@@ -6294,7 +6301,7 @@ export default function App() {
             </button>
           </div>
           <div className="flex flex-wrap items-end gap-3 pt-1">
-            <div ref={dropdownEmpresaRef} data-tour="filtro-empresa-pgp" className="relative">
+            <div ref={dropdownEmpresaRef} data-tour="filtro-empresa-pgp" className="relative w-full min-w-0 max-w-[22rem]">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
               <button
                 type="button"
@@ -6304,13 +6311,13 @@ export default function App() {
                   setDropdownAgrupappalOpen(false);
                   setDropdownServicioOpen(false);
                 }}
-                className={`w-80 px-3 py-2 text-sm bg-white border rounded-lg text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                className={`w-full h-[42px] box-border px-3 text-sm bg-white border rounded-xl text-left flex items-center justify-between gap-2 transition cursor-pointer ${
                   dropdownEmpresaOpen
                     ? "border-[#D81B60] ring-2 ring-[#D81B60]/15"
-                    : "border-slate-300 hover:border-slate-400"
+                    : "border-slate-200 hover:border-slate-300"
                 }`}
               >
-                <span className="truncate font-medium text-slate-800">
+                <span className="truncate whitespace-nowrap font-medium text-slate-800 min-w-0 flex-1 text-left">
                   {OPCIONES_EMPRESA_PGP.find((opt) => opt.value === pgpCodEmpresa)?.label ||
                     "Todas (10243 Contributivo + 10244 Subsidiado)"}
                 </span>
