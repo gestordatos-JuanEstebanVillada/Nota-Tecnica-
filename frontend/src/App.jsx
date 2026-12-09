@@ -549,6 +549,10 @@ function IconChevronDownCompSrv({ open }) {
   );
 }
 
+function claseZIndexDropdown(abierto, extra = "") {
+  return `relative ${abierto ? "z-50" : "z-10"} ${extra}`.trim();
+}
+
 function CompSrvAnimatedDropdownPanel({ open, className = "", children }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -569,7 +573,7 @@ function CompSrvAnimatedDropdownPanel({ open, className = "", children }) {
   if (!open) return null;
   return (
     <div
-      className={`absolute left-0 mt-1.5 bg-white rounded-xl border border-[#F2C6D4] shadow-lg py-1 z-40 transition-all duration-150 origin-top ${
+      className={`absolute left-0 top-full mt-1.5 z-[999] bg-white border border-slate-200 rounded-xl shadow-xl max-h-64 overflow-y-auto py-1 transition-all duration-150 origin-top ${
         visible
           ? "opacity-100 translate-y-0 scale-100"
           : "opacity-0 -translate-y-1 scale-[0.98] pointer-events-none"
@@ -4075,7 +4079,7 @@ export default function App() {
 
     return (
       <div className="space-y-4">
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-3">
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-3 relative z-10">
           <div className="flex flex-col lg:flex-row lg:items-center gap-3 justify-between">
             <button
               type="button"
@@ -4141,8 +4145,11 @@ export default function App() {
           )}
         </section>
 
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 overflow-hidden">
-          <div data-tour="div-filtros-bar" className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end gap-3 w-full min-w-0">
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 overflow-visible relative z-30">
+          <div
+            data-tour="div-filtros-bar"
+            className="flex flex-col lg:flex-row lg:flex-wrap lg:items-end gap-3 w-full min-w-0 overflow-visible"
+          >
             <div className="w-full min-w-0 lg:w-[86px] shrink-0">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Año</label>
               <input
@@ -4154,7 +4161,7 @@ export default function App() {
                 className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
               />
             </div>
-            <div ref={dropdownDivMesRef} className="relative w-full lg:w-[170px] shrink-0">
+            <div ref={dropdownDivMesRef} className={claseZIndexDropdown(dropdownDivMesOpen, "w-full lg:w-[170px] shrink-0")}>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
               <button
                 type="button"
@@ -4171,7 +4178,7 @@ export default function App() {
                 </span>
                 <IconChevronDownCompSrv open={dropdownDivMesOpen} />
               </button>
-              <CompSrvAnimatedDropdownPanel open={dropdownDivMesOpen} className="w-64 overflow-hidden !py-0">
+              <CompSrvAnimatedDropdownPanel open={dropdownDivMesOpen} className="w-64 !max-h-none !py-0">
                 <div className="p-2 border-b border-slate-100">
                   <input
                     type="text"
@@ -4202,7 +4209,10 @@ export default function App() {
                 </div>
               </CompSrvAnimatedDropdownPanel>
             </div>
-            <div ref={dropdownDivEmpresaRef} className="relative w-full min-w-0 lg:w-[275px] shrink-0">
+            <div
+              ref={dropdownDivEmpresaRef}
+              className={claseZIndexDropdown(dropdownDivEmpresaOpen, "w-full min-w-0 lg:w-[275px] shrink-0")}
+            >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
               <button
                 type="button"
@@ -4239,7 +4249,10 @@ export default function App() {
               </CompSrvAnimatedDropdownPanel>
             </div>
             {mostrarFiltroAgrupador && (
-              <div ref={dropdownDivAgrupadorRef} className="relative w-full lg:flex-1 min-w-[180px]">
+              <div
+                ref={dropdownDivAgrupadorRef}
+                className={claseZIndexDropdown(dropdownDivAgrupadorOpen, "w-full lg:flex-1 min-w-[180px]")}
+              >
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
                 <button
                   type="button"
@@ -4260,7 +4273,7 @@ export default function App() {
                 </button>
                 <CompSrvAnimatedDropdownPanel
                   open={dropdownDivAgrupadorOpen}
-                  className="w-full min-w-[240px] overflow-hidden !py-0"
+                  className="w-full min-w-[240px] !max-h-none !py-0"
                 >
                   <div className="p-2 border-b border-slate-100">
                     <input
@@ -4307,7 +4320,10 @@ export default function App() {
             )}
             {mostrarFiltrosServicioCups && (
               <>
-                <div ref={dropdownDivServicioRef} className="relative w-full lg:flex-1 min-w-[180px]">
+                <div
+                  ref={dropdownDivServicioRef}
+                  className={claseZIndexDropdown(dropdownDivServicioOpen, "w-full lg:flex-1 min-w-[180px]")}
+                >
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Servicio</label>
                   <button
                     type="button"
@@ -4328,7 +4344,7 @@ export default function App() {
                   </button>
                   <CompSrvAnimatedDropdownPanel
                     open={dropdownDivServicioOpen}
-                    className="w-full min-w-[240px] overflow-hidden !py-0"
+                    className="w-full min-w-[240px] !max-h-none !py-0"
                   >
                     <div className="p-2 border-b border-slate-100">
                       <input
@@ -4435,7 +4451,7 @@ export default function App() {
         {subVistaDivision === "AGRUPADOR" && (
           <ContenedorExportable
             exportar={exportDivisionAgrupador}
-            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden"
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden relative z-10"
           >
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left min-w-[900px]">
@@ -4489,7 +4505,7 @@ export default function App() {
         {subVistaDivision === "SERVICIOS" && (
           <ContenedorExportable
             exportar={exportDivisionServicios}
-            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden"
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden relative z-10"
           >
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left min-w-[1040px]">
@@ -4597,7 +4613,7 @@ export default function App() {
         {subVistaDivision === "MATRIZ" && (
           <ContenedorExportable
             exportar={exportDivisionMatriz}
-            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden"
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden relative z-10"
           >
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-4 py-3 border-b border-slate-100">
               <div className="min-w-0">
@@ -4608,7 +4624,7 @@ export default function App() {
               </div>
               <div
                 data-tour="div-matriz-escala"
-                className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl shrink-0"
+                className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-xl shrink-0 overflow-visible relative z-20"
               >
                 {escalaOpciones.map((op) => (
                   <button
@@ -4763,10 +4779,10 @@ export default function App() {
     return (
       <>
         <div className="space-y-4">
-          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 overflow-hidden">
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 overflow-visible relative z-30">
             <div
               data-tour="comp-srv-filtros-bar"
-              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[96px_148px_minmax(190px,1.25fr)_165px_minmax(180px,1.2fr)_auto] gap-3.5 items-end w-full min-w-0"
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[96px_148px_minmax(200px,1.25fr)_170px_minmax(220px,1.4fr)] gap-3.5 items-end w-full overflow-visible"
             >
               <div className="min-w-0 w-full">
                 <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Año</label>
@@ -4782,7 +4798,7 @@ export default function App() {
                   className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
                 />
               </div>
-              <div ref={dropdownCompSrvMesRef} className="relative min-w-0 w-full">
+              <div ref={dropdownCompSrvMesRef} className={claseZIndexDropdown(dropdownCompSrvMesOpen, "min-w-0 w-full")}>
                 <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
                 <button
                   type="button"
@@ -4798,7 +4814,7 @@ export default function App() {
                   </span>
                   <IconChevronDownCompSrv open={dropdownCompSrvMesOpen} />
                 </button>
-                <CompSrvAnimatedDropdownPanel open={dropdownCompSrvMesOpen} className="w-64 overflow-hidden !py-0">
+                <CompSrvAnimatedDropdownPanel open={dropdownCompSrvMesOpen} className="w-64 !max-h-none !py-0">
                   <div className="p-2 border-b border-slate-100">
                     <input
                       type="text"
@@ -4831,7 +4847,10 @@ export default function App() {
                   </div>
                 </CompSrvAnimatedDropdownPanel>
               </div>
-              <div ref={dropdownCompSrvEmpresaRef} className="relative min-w-0 w-full">
+              <div
+                ref={dropdownCompSrvEmpresaRef}
+                className={claseZIndexDropdown(dropdownCompSrvEmpresaOpen, "min-w-0 w-full")}
+              >
                 <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
                 <button
                   type="button"
@@ -4867,7 +4886,10 @@ export default function App() {
                   ))}
                 </CompSrvAnimatedDropdownPanel>
               </div>
-              <div ref={dropdownCompSrvEstadoRef} className="relative min-w-0 w-full">
+              <div
+                ref={dropdownCompSrvEstadoRef}
+                className={claseZIndexDropdown(dropdownCompSrvEstadoOpen, "min-w-0 w-full")}
+              >
                 <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Estado</label>
                 <div className="flex items-center gap-0.5 h-[42px] min-w-0 w-full">
                   <button
@@ -4902,7 +4924,7 @@ export default function App() {
                     </button>
                   )}
                 </div>
-                <CompSrvAnimatedDropdownPanel open={dropdownCompSrvEstadoOpen} className="w-80 overflow-hidden !py-0">
+                <CompSrvAnimatedDropdownPanel open={dropdownCompSrvEstadoOpen} className="w-80 !max-h-none !py-0">
                   <div className="py-1">
                     {COMP_SERV_ESTADO_OPTS.map((opt) => {
                       const count = conteosEstadoCompServ[opt.value] ?? 0;
@@ -4944,40 +4966,12 @@ export default function App() {
                   className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
                 />
               </div>
-              <div className="min-w-0 w-full xl:w-auto">
-                <span className="block truncate text-xs font-semibold text-slate-600 mb-1 xl:invisible" aria-hidden="true">
-                  Actualizar
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    compSrvMesAutoRef.current = false;
-                    limpiarCachePgpCliente();
-                    cargarComparativoServicios(undefined, undefined, undefined, false, true);
-                  }}
-                  disabled={cargandoComparativoServicios}
-                  className="w-full xl:w-auto h-[42px] px-4 bg-white hover:bg-[#1B2A59] text-[#1B2A59] hover:text-white border border-[#1B2A59]/25 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer disabled:opacity-60"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    className="w-4 h-4 shrink-0"
-                    aria-hidden="true"
-                  >
-                    <path d="M21 12a9 9 0 11-2.64-6.36M21 3v6h-6" />
-                  </svg>
-                  <span>{cargandoComparativoServicios ? "Actualizando..." : "Actualizar"}</span>
-                </button>
-              </div>
             </div>
           </section>
 
           <ContenedorExportable
             exportar={exportCompServGrafica}
-            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5"
+            className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 relative z-10"
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -5053,7 +5047,7 @@ export default function App() {
               ))}
           </ContenedorExportable>
 
-          <div data-tour="comp-srv-subvistas" className="flex flex-wrap gap-2">
+          <div data-tour="comp-srv-subvistas" className="flex flex-wrap gap-2 relative z-10">
             <button
               type="button"
               onClick={() => setSubVistaComparativoServicios("DETALLE")}
@@ -5097,7 +5091,7 @@ export default function App() {
               )}
             <ContenedorExportable
               exportar={exportCompServDetalle}
-              className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+              className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white relative z-10"
             >
               <table className="w-full text-xs border-collapse min-w-[1300px]">
                 <thead className="bg-[#F8E5EC] text-[#1B2A59]">
@@ -5223,7 +5217,7 @@ export default function App() {
           ) : (
             <ContenedorExportable
               exportar={exportCompServMatriz}
-              className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+              className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white relative z-10"
             >
               <table className="w-full text-[10px] border-collapse min-w-[1500px]">
                 <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0">
@@ -5313,7 +5307,7 @@ export default function App() {
     return (
       <>
       <div className="space-y-4">
-        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
+        <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4 overflow-visible relative z-30">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
             <div data-tour="comp-kpis-toggle">
               {mostrarKpisComparativo ? (
@@ -5404,7 +5398,7 @@ export default function App() {
 
           <div
             data-tour="comp-filtros-bar"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end w-full min-w-0"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 items-end w-full min-w-0 overflow-visible"
           >
             <div className="lg:col-span-2 min-w-0 w-full">
               <label className="block truncate text-xs font-semibold text-slate-600 mb-1">Año</label>
@@ -5417,7 +5411,7 @@ export default function App() {
                 className="w-full h-[42px] box-border px-3 text-sm border border-slate-200 rounded-xl focus:border-[#D81B60] outline-none"
               />
             </div>
-            <div ref={dropdownCompMesRef} className="relative lg:col-span-2 min-w-0">
+            <div ref={dropdownCompMesRef} className={claseZIndexDropdown(dropdownCompMesOpen, "lg:col-span-2 min-w-0")}>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Mes de análisis</label>
               <button
                 type="button"
@@ -5456,7 +5450,7 @@ export default function App() {
               </button>
 
               {dropdownCompMesOpen && (
-                <div className="absolute left-0 mt-1.5 w-64 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                <div className="absolute left-0 top-full mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl z-[999] max-h-64 overflow-y-auto">
                   <div className="p-2 border-b border-slate-100 bg-slate-50/70">
                     <input
                       type="text"
@@ -5499,7 +5493,10 @@ export default function App() {
               )}
             </div>
 
-            <div ref={dropdownCompEmpresaRef} className="relative lg:col-span-3 min-w-0">
+            <div
+              ref={dropdownCompEmpresaRef}
+              className={claseZIndexDropdown(dropdownCompEmpresaOpen, "lg:col-span-3 min-w-0")}
+            >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
               <button
                 type="button"
@@ -5538,7 +5535,7 @@ export default function App() {
               </button>
 
               {dropdownCompEmpresaOpen && (
-                <div className="absolute left-0 mt-1.5 w-80 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                <div className="absolute left-0 top-full mt-1.5 w-80 bg-white border border-slate-200 rounded-xl shadow-xl z-[999] max-h-64 overflow-y-auto">
                   <div className="max-h-64 overflow-y-auto custom-scrollbar py-1 divide-y divide-slate-100">
                     {OPCIONES_EMPRESA_PGP.map((opt) => {
                       const activo = compCodEmpresa === opt.value;
@@ -5566,7 +5563,10 @@ export default function App() {
               )}
             </div>
 
-            <div ref={dropdownCompEstadoRef} className="relative lg:col-span-2 min-w-0">
+            <div
+              ref={dropdownCompEstadoRef}
+              className={claseZIndexDropdown(dropdownCompEstadoOpen, "lg:col-span-2 min-w-0")}
+            >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Estado</label>
               <button
                 type="button"
@@ -5604,7 +5604,7 @@ export default function App() {
               </button>
 
               {dropdownCompEstadoOpen && (
-                <div className="absolute left-0 mt-1.5 w-64 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                <div className="absolute left-0 top-full mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl z-[999] max-h-64 overflow-y-auto">
                   <div className="max-h-64 overflow-y-auto custom-scrollbar py-1 divide-y divide-slate-100">
                     {OPCIONES_COMP_ESTADO.map((opt) => {
                       const activo = compFiltroEstado === opt.value;
@@ -5634,7 +5634,7 @@ export default function App() {
             <div
               ref={dropdownCompAgrupadorRef}
               data-tour="comp-filtro-agrupador"
-              className="relative lg:col-span-3 min-w-0"
+              className={claseZIndexDropdown(dropdownCompAgrupadorOpen, "lg:col-span-3 min-w-0")}
             >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
               <button
@@ -5677,7 +5677,7 @@ export default function App() {
               </button>
 
               {dropdownCompAgrupadorOpen && (
-                <div className="absolute right-0 min-w-[320px] sm:w-[390px] max-w-[90vw] z-50 mt-1.5 bg-white rounded-2xl border border-[#F2C6D4] shadow-xl overflow-hidden">
+                <div className="absolute right-0 top-full min-w-[320px] sm:w-[390px] max-w-[90vw] z-[999] mt-1.5 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-64 overflow-y-auto">
                   <div className="p-2.5 border-b border-slate-100 bg-white">
                     <input
                       type="text"
@@ -5770,7 +5770,7 @@ export default function App() {
 
         <ContenedorExportable
           exportar={exportComparativoGrafica}
-          className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5"
+          className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 relative z-10"
         >
           <div className="flex flex-wrap items-start justify-between gap-3 mb-1">
             <div>
@@ -5843,7 +5843,7 @@ export default function App() {
             ))}
         </ContenedorExportable>
 
-        <div data-tour="comp-subvistas" className="flex flex-wrap gap-2">
+        <div data-tour="comp-subvistas" className="flex flex-wrap gap-2 relative z-10">
           <button
             type="button"
             onClick={() => setSubVistaComparativo("DETALLE")}
@@ -5871,7 +5871,7 @@ export default function App() {
         {subVistaComparativo === "DETALLE" ? (
           <ContenedorExportable
             exportar={exportComparativoDetalle}
-            className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+            className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white relative z-10"
           >
             <table className="w-full text-xs border-collapse min-w-[1100px]">
               <thead className="bg-[#F8E5EC] text-[#1B2A59]">
@@ -5967,7 +5967,7 @@ export default function App() {
         ) : (
           <ContenedorExportable
             exportar={exportComparativoMatriz}
-            className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white"
+            className="overflow-x-auto border border-[#F2C6D4] rounded-xl bg-white relative z-10"
           >
             <table className="w-full text-[10px] border-collapse min-w-[1400px]">
               <thead className="bg-[#F8E5EC] text-[#1B2A59] sticky top-0">
@@ -6264,10 +6264,10 @@ export default function App() {
 
     return (
       <div className="space-y-4">
-        <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm space-y-4">
+        <section className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm space-y-4 overflow-visible relative z-30">
           <div
             data-tour="filtros-fechas-pgp"
-            className="flex flex-wrap items-end gap-3 pb-3 border-b border-slate-100"
+            className="flex flex-wrap items-end gap-3 pb-3 border-b border-slate-100 overflow-visible"
           >
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Fecha inicio</label>
@@ -6300,8 +6300,12 @@ export default function App() {
               Año Actual (Ene - Dic)
             </button>
           </div>
-          <div className="flex flex-wrap items-end gap-3 pt-1">
-            <div ref={dropdownEmpresaRef} data-tour="filtro-empresa-pgp" className="relative w-full min-w-0 max-w-[22rem]">
+          <div className="flex flex-wrap items-end gap-3 pt-1 overflow-visible">
+            <div
+              ref={dropdownEmpresaRef}
+              data-tour="filtro-empresa-pgp"
+              className={claseZIndexDropdown(dropdownEmpresaOpen, "w-full min-w-0 max-w-[22rem]")}
+            >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Empresa / Régimen</label>
               <button
                 type="button"
@@ -6338,7 +6342,7 @@ export default function App() {
               </button>
 
               {dropdownEmpresaOpen && (
-                <div className="absolute left-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                <div className="absolute left-0 top-full mt-1.5 w-80 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-xl z-[999] max-h-64 overflow-y-auto">
                   <div className="max-h-64 overflow-y-auto custom-scrollbar py-1 divide-y divide-slate-100">
                     {OPCIONES_EMPRESA_PGP.map((opt) => {
                       const activo = pgpCodEmpresa === opt.value;
@@ -6366,7 +6370,7 @@ export default function App() {
               )}
             </div>
 
-            <div ref={dropdownAgrupappalRef} className="relative">
+            <div ref={dropdownAgrupappalRef} className={claseZIndexDropdown(dropdownAgrupappalOpen)}>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador Principal</label>
               <button
                 type="button"
@@ -6408,7 +6412,7 @@ export default function App() {
                 </svg>
               </button>
               {dropdownAgrupappalOpen && (
-                <div className="absolute left-0 mt-1.5 w-72 sm:w-80 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                <div className="absolute left-0 top-full mt-1.5 w-72 sm:w-80 bg-white border border-slate-200 rounded-xl shadow-xl z-[999] max-h-64 overflow-y-auto">
                   {opcionesAgrupappal.length > 6 && (
                     <div className="p-2 border-b border-slate-100 bg-slate-50/70">
                       <input
@@ -6522,7 +6526,11 @@ export default function App() {
               />
             </div>
 
-            <div ref={dropdownServicioRef} data-tour="filtro-servicio-pgp" className="relative min-w-[230px] flex-1 max-w-md">
+            <div
+              ref={dropdownServicioRef}
+              data-tour="filtro-servicio-pgp"
+              className={claseZIndexDropdown(dropdownServicioOpen, "min-w-[230px] flex-1 max-w-md")}
+            >
               <label className="block text-xs font-semibold text-slate-600 mb-1">Servicio (tmpbi1)</label>
               <button
                 type="button"
@@ -6570,7 +6578,7 @@ export default function App() {
               </button>
 
               {dropdownServicioOpen && (
-                <div className="absolute right-0 min-w-[340px] sm:w-[400px] max-w-[90vw] z-50 mt-1.5 bg-white rounded-2xl border border-[#F2C6D4] shadow-xl overflow-hidden">
+                <div className="absolute right-0 top-full min-w-[340px] sm:w-[400px] max-w-[90vw] z-[999] mt-1.5 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-64 overflow-y-auto">
                   <div className="p-2.5 border-b border-slate-100 bg-white">
                     <input
                       type="text"
@@ -6624,7 +6632,7 @@ export default function App() {
             </div>
 
             <div data-tour="filtros-excluyentes-pgp" className="flex flex-wrap items-end gap-3">
-            <div ref={dropdownAgrupadorRef} className="relative">
+            <div ref={dropdownAgrupadorRef} className={claseZIndexDropdown(dropdownAgrupadorOpen)}>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Agrupador</label>
               <button
                 type="button"
@@ -6680,7 +6688,7 @@ export default function App() {
               </button>
 
               {dropdownAgrupadorOpen && !tieneDx1Escrito && (
-                <div className="absolute left-0 mt-1.5 w-80 sm:w-96 bg-white border border-[#F2C6D4] rounded-xl shadow-xl z-40 overflow-hidden">
+                <div className="absolute left-0 top-full mt-1.5 w-80 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-xl z-[999] max-h-64 overflow-y-auto">
                   <div className="p-2.5 bg-[#FDF7F9] border-b border-[#F2C6D4]">
                     <div className="relative">
                       <svg
@@ -6884,7 +6892,7 @@ export default function App() {
           </div>
         </section>
 
-        <section data-tour="kpis-pacientes-pgp" className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <section data-tour="kpis-pacientes-pgp" className="grid grid-cols-1 sm:grid-cols-3 gap-3 relative z-10">
           <div className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Pacientes atendidos</p>
             <p className="text-2xl font-bold text-[#1B2A59] mt-1">

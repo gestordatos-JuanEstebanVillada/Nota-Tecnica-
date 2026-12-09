@@ -395,7 +395,7 @@ export const manualUsuarioCapitulos = [
         titulo: "NT_DETALLE_CUPS vs. tmpbi1",
         bloques: [
           bloque("parrafo", {
-            html: "Solo se listan CUPS contratados en la Nota Técnica cruzados con facturación real. Barra de filtros en <b>una línea</b>: año, mes, empresa, estado (<badge>CRÍTICA</badge>, <badge>PREVENTIVA</badge>, <badge>OK</badge>, <badge>SIN CONSUMO</badge>), búsqueda y actualizar.",
+            html: "Solo se listan CUPS contratados en la Nota Técnica cruzados con facturación real. Barra de filtros en <b>una línea</b>: año, mes, empresa, estado (<badge>CRÍTICA</badge>, <badge>PREVENTIVA</badge>, <badge>OK</badge>, <badge>SIN CONSUMO</badge>) y búsqueda CUPS/servicio; los datos se recalculan al cambiar cualquier filtro.",
           }),
           bloque("callout", {
             variante: "consejo",

@@ -323,7 +323,7 @@ export function iniciarTourGuia(tipoTour, callbacks = {}) {
     pasoNav(
       '[data-tour="comp-srv-filtros-bar"]',
       "Filtros en una línea",
-      "Año, mes, empresa, estado, búsqueda CUPS/servicio y actualizar."
+      "Año, mes, empresa, régimen, estado y búsqueda CUPS/servicio; los datos se actualizan al cambiar filtros."
     ),
     pasoNav(
       '[data-tour="comp-srv-grafica-toggle"]',
