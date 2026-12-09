@@ -2663,6 +2663,48 @@ export default function App() {
     return filtrados;
   }, [detallePacientesPgp, busquedaPaciente, pgpOrdenTotal]);
 
+  const kpiPgpVisibles = useMemo(() => {
+    const subtitulosBase = {
+      atendidos: "Acumulado mensual (resumen)",
+      activos: "En el rango de fechas",
+      valor: "Acumulado consolidado tmpbi1",
+    };
+    const q = busquedaPaciente.trim();
+    if (subVistaPgp !== "DETALLE" || !q) {
+      return {
+        totalPacientesAcum: kpiPgp.totalPacientesAcum,
+        pacientesUnicos: kpiPgp.pacientesUnicos,
+        valorTotal: kpiPgp.valorTotal,
+        subtitulos: subtitulosBase,
+        respondeABusqueda: false,
+      };
+    }
+
+    const filas = detallePacientesFiltrados;
+    const clavePacienteMes = (p) =>
+      `${String(p.identificacion ?? "").trim()}|${String(p.mes ?? "").trim()}`;
+    const clavesMes = filas
+      .map(clavePacienteMes)
+      .filter((clave) => clave !== "|" && !clave.startsWith("|") && !clave.endsWith("|"));
+    const totalPacientesAcum = new Set(clavesMes).size;
+    const pacientesUnicos = new Set(
+      filas.map((p) => String(p.identificacion ?? "").trim()).filter(Boolean)
+    ).size;
+    const valorTotal = filas.reduce((sum, p) => sum + obtenerMontoNumericoDetallePgp(p), 0);
+
+    return {
+      totalPacientesAcum,
+      pacientesUnicos,
+      valorTotal,
+      subtitulos: {
+        atendidos: "Filtrado en detalle",
+        activos: "Pacientes únicos filtrados",
+        valor: "Suma según búsqueda",
+      },
+      respondeABusqueda: true,
+    };
+  }, [kpiPgp, subVistaPgp, busquedaPaciente, detallePacientesFiltrados]);
+
   const totalPaginasPacientes = Math.max(1, Math.ceil(detallePacientesFiltrados.length / PAGE_SIZE_PACIENTES));
   const detallePacientesPagina = useMemo(() => {
     const start = (paginaPacientes - 1) * PAGE_SIZE_PACIENTES;
@@ -6896,21 +6938,39 @@ export default function App() {
           <div className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Pacientes atendidos</p>
             <p className="text-2xl font-bold text-[#1B2A59] mt-1">
-              {Math.round(kpiPgp.totalPacientesAcum).toLocaleString("es-CO")}
+              {Math.round(kpiPgpVisibles.totalPacientesAcum).toLocaleString("es-CO")}
             </p>
-            <p className="text-xs text-slate-500 mt-1">Acumulado mensual (resumen)</p>
+            <p
+              className={`text-xs mt-1 ${
+                kpiPgpVisibles.respondeABusqueda ? "text-[#D81B60] font-semibold" : "text-slate-500"
+              }`}
+            >
+              {kpiPgpVisibles.subtitulos.atendidos}
+            </p>
           </div>
           <div className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Pacientes activos</p>
             <p className="text-2xl font-bold text-[#1B2A59] mt-1">
-              {kpiPgp.pacientesUnicos.toLocaleString("es-CO")}
+              {kpiPgpVisibles.pacientesUnicos.toLocaleString("es-CO")}
             </p>
-            <p className="text-xs text-slate-500 mt-1">En el rango de fechas</p>
+            <p
+              className={`text-xs mt-1 ${
+                kpiPgpVisibles.respondeABusqueda ? "text-[#D81B60] font-semibold" : "text-slate-500"
+              }`}
+            >
+              {kpiPgpVisibles.subtitulos.activos}
+            </p>
           </div>
           <div className="bg-white border border-[#F2C6D4] rounded-xl p-4 shadow-sm">
             <p className="text-[10px] font-bold uppercase text-[#D81B60] tracking-wide">Valor total PGP</p>
-            <p className="text-2xl font-bold text-[#1B2A59] mt-1">{formatCOP(kpiPgp.valorTotal)}</p>
-            <p className="text-xs text-slate-500 mt-1">Acumulado consolidado tmpbi1</p>
+            <p className="text-2xl font-bold text-[#1B2A59] mt-1">{formatCOP(kpiPgpVisibles.valorTotal)}</p>
+            <p
+              className={`text-xs mt-1 ${
+                kpiPgpVisibles.respondeABusqueda ? "text-[#D81B60] font-semibold" : "text-slate-500"
+              }`}
+            >
+              {kpiPgpVisibles.subtitulos.valor}
+            </p>
           </div>
         </section>
 
@@ -7817,13 +7877,26 @@ export default function App() {
         {subVistaPgp === "DETALLE" && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                value={busquedaPaciente}
-                onChange={(e) => setBusquedaPaciente(e.target.value)}
-                placeholder="Buscar por identificación, nombres, empresa o mes (YYYY-MM)..."
-                className="w-full max-w-xl text-xs px-3 py-2 border border-[#F2C6D4] rounded-md focus:ring-2 focus:ring-[#D81B60]/20 focus:border-[#D81B60] outline-none"
-              />
+              <div className="relative w-full max-w-xl">
+                <input
+                  type="text"
+                  value={busquedaPaciente}
+                  onChange={(e) => setBusquedaPaciente(e.target.value)}
+                  placeholder="Buscar por identificación, nombres, empresa o mes (YYYY-MM)..."
+                  className="w-full text-xs pl-3 pr-9 py-2 border border-[#F2C6D4] rounded-md focus:ring-2 focus:ring-[#D81B60]/20 focus:border-[#D81B60] outline-none"
+                />
+                {busquedaPaciente.trim() !== "" && (
+                  <button
+                    type="button"
+                    onClick={() => setBusquedaPaciente("")}
+                    title="Limpiar búsqueda"
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-full text-slate-400 hover:text-[#D81B60] hover:bg-[#FCE7EF] text-xs font-bold cursor-pointer transition"
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
               {pgpOrdenTotal !== "default" && (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#D81B60] bg-[#FCE7EF] border border-[#F2C6D4] rounded-full px-3 py-1.5">
                   Ordenado por Total ($):{" "}
